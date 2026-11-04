@@ -19,6 +19,10 @@ import (
 const (
 	InstanceNotFoundInterval = 2 * time.Minute
 	ProviderPrefix           = "crusoe://"
+
+	InstanceStateLabel  = "crusoe.ai/instance.state"
+	UnitIDLabel         = "crusoe.ai/unit.id"
+	WaypointLabelPrefix = "crusoe.ai/waypoint."
 )
 
 var (
@@ -217,7 +221,7 @@ func (i *Instances) InstanceMetadata(ctx context.Context, node *v1.Node) (*cloud
 	additionalLabels["crusoe.ai/instance.id"] = currInstance.Id
 	additionalLabels["crusoe.ai/instance.group.id"] = currInstance.InstanceGroupId
 	additionalLabels["crusoe.ai/instance.template.id"] = currInstance.InstanceTemplateId
-	additionalLabels["crusoe.ai/instance.state"] = currInstance.State
+	additionalLabels[InstanceStateLabel] = currInstance.State
 	additionalLabels["crusoe.ai/pod.id"] = currInstance.PodId
 	addUnitAndWaypointLabels(currInstance, additionalLabels)
 	metadata := cloudprovider.InstanceMetadata{
@@ -268,14 +272,14 @@ func getProviderID(ctx context.Context, node *v1.Node, i *Instances) (string, er
 // A waypoint ID is one UUID (36 chars) so it always fits a label value, but the IDs must not be
 // joined into a single value since two would exceed the 63 char limit for label values.
 //
-// Note that these labels are only ever applied while the node still carries the uninitialized
-// cloud provider taint, and cloud-provider discards a key that is already present on the node.
-// A value that changes after provisioning, for example a re-cabled node reporting a different
-// waypoint, will therefore not be reflected. That is a property of AdditionalLabels shared by
-// every label set here, not specific to these two fields.
+// Note that cloud-provider only applies AdditionalLabels while the node still carries the
+// uninitialized cloud provider taint, and discards a key that is already present on the node.
+// Values that arrive or change after that, for example a unit ID served empty at provisioning
+// time or a re-cabled node reporting a different waypoint, are applied by the node label
+// controller through RefreshLabels instead.
 func addUnitAndWaypointLabels(currInstance *crusoeapi.InstanceV1Alpha5, additionalLabels map[string]string) {
 	if unitID := strings.TrimSpace(currInstance.UnitId); unitID != "" {
-		additionalLabels["crusoe.ai/unit.id"] = unitID
+		additionalLabels[UnitIDLabel] = unitID
 	}
 	waypointIdx := 1
 	for _, waypointIDs := range currInstance.WaypointIds {
@@ -285,11 +289,35 @@ func addUnitAndWaypointLabels(currInstance *crusoeapi.InstanceV1Alpha5, addition
 		// here keeps both shapes correct for the cost of one loop.
 		for _, waypointID := range strings.Split(waypointIDs, ",") {
 			if waypointID = strings.TrimSpace(waypointID); waypointID != "" {
-				additionalLabels[fmt.Sprintf("crusoe.ai/waypoint.%d.id", waypointIdx)] = waypointID
+				additionalLabels[fmt.Sprintf("%s%d.id", WaypointLabelPrefix, waypointIdx)] = waypointID
 				waypointIdx++
 			}
 		}
 	}
+}
+
+// RefreshLabels returns the labels that can change, or only become known, after a node is
+// initialized: the instance state and the rack unit and waypoint IDs. Empty API values are
+// omitted, since they mean "not known yet" rather than "removed".
+func (i *Instances) RefreshLabels(ctx context.Context, node *v1.Node) (map[string]string, error) {
+	providerID, err := getProviderID(ctx, node, i)
+	if err != nil {
+		return nil, err
+	}
+	currInstance, responseBody, err := i.apiClient.GetInstanceByID(ctx, getInstanceIDFromProviderID(providerID))
+	if responseBody != nil {
+		defer responseBody.Body.Close()
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to get instance by ID %s: %w", providerID, err)
+	}
+	labels := make(map[string]string)
+	if currInstance.State != "" {
+		labels[InstanceStateLabel] = currInstance.State
+	}
+	addUnitAndWaypointLabels(currInstance, labels)
+
+	return labels, nil
 }
 
 func getInstanceIDFromProviderID(providerID string) string {

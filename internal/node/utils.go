@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/crusoecloud/crusoe-cloud-controller-manager/internal/instances"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	clientset "k8s.io/client-go/kubernetes"
@@ -56,6 +57,13 @@ func startCloudNodeLifecycleController(ctx context.Context,
 	}
 
 	go cloudNodeLifecycleController.Run(ctx, controlexContext.ControllerManagerMetrics)
+
+	// Keep the labels that change, or only become known, after node initialization in sync.
+	instancesV2, _ := cloud.InstancesV2()
+	if crusoeInstances, ok := instancesV2.(*instances.Instances); ok {
+		go NewLabelController(completedConfig.SharedInformers.Core().V1().Nodes(), ccmClientSet,
+			crusoeInstances.RefreshLabels).Run(ctx)
+	}
 
 	return nil, true, nil
 }

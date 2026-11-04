@@ -509,3 +509,60 @@ func TestInstanceMetadataUnitAndWaypointLabels(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshLabels(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name     string
+		instance *v1alpha5.InstanceV1Alpha5
+		err      error
+		want     map[string]string
+	}{
+		{
+			name: "only state, unit and waypoint labels",
+			instance: &v1alpha5.InstanceV1Alpha5{
+				Id:          TESTInstanceID,
+				State:       "STATE_RUNNING",
+				PodId:       "pod-a",
+				UnitId:      TestUnitID,
+				WaypointIds: []string{TestWaypointID1},
+			},
+			want: map[string]string{
+				instances.InstanceStateLabel:           "STATE_RUNNING",
+				instances.UnitIDLabel:                  TestUnitID,
+				instances.WaypointLabelPrefix + "1.id": TestWaypointID1,
+			},
+		},
+		{
+			name:     "empty state is omitted",
+			instance: &v1alpha5.InstanceV1Alpha5{Id: TESTInstanceID},
+			want:     map[string]string{},
+		},
+		{
+			name: "API error is returned",
+			err:  client.ErrInstanceNotFound,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			mockClient := mock_client.NewMockApiClient(ctrl)
+			instanceService := instances.NewCrusoeInstances(mockClient)
+			mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(test.instance, nil, test.err)
+
+			node := &v1.Node{Spec: v1.NodeSpec{ProviderID: ProviderIDPrefix + TESTInstanceID}}
+			labels, err := instanceService.RefreshLabels(context.Background(), node)
+			if test.err != nil {
+				require.ErrorIs(t, err, test.err)
+
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, test.want, labels)
+		})
+	}
+}
