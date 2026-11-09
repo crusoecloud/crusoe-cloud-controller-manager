@@ -17,9 +17,11 @@ import (
 )
 
 const (
-	hostnameLabel = "kubernetes.io/hostname"
-	waypoint1     = instances.WaypointLabelPrefix + "1.id"
-	waypoint2     = instances.WaypointLabelPrefix + "2.id"
+	testRunningState = "STATE_RUNNING"
+	testUnitID       = "unit-a"
+	hostnameLabel    = "kubernetes.io/hostname"
+	waypoint1        = instances.WaypointLabelPrefix + "1.id"
+	waypoint2        = instances.WaypointLabelPrefix + "2.id"
 )
 
 func newLabelTestNode(name string, labels map[string]string, uninitialized bool) *v1.Node {
@@ -57,7 +59,7 @@ func nodeLabels(t *testing.T, kubeClient *fake.Clientset, name string) map[strin
 
 func TestLabelControllerRefreshNodes(t *testing.T) {
 	t.Parallel()
-	running := map[string]string{instances.InstanceStateLabel: "STATE_RUNNING"}
+	running := map[string]string{instances.InstanceStateLabel: testRunningState}
 	tests := []struct {
 		name          string
 		current       map[string]string
@@ -67,10 +69,10 @@ func TestLabelControllerRefreshNodes(t *testing.T) {
 	}{
 		{
 			name:    "unit id served empty at init is added once it arrives",
-			current: map[string]string{hostnameLabel: "n1", instances.InstanceStateLabel: "STATE_RUNNING"},
-			desired: map[string]string{instances.InstanceStateLabel: "STATE_RUNNING", instances.UnitIDLabel: "unit-a"},
+			current: map[string]string{hostnameLabel: "n1", instances.InstanceStateLabel: testRunningState},
+			desired: map[string]string{instances.InstanceStateLabel: testRunningState, instances.UnitIDLabel: testUnitID},
 			want: map[string]string{
-				hostnameLabel: "n1", instances.InstanceStateLabel: "STATE_RUNNING", instances.UnitIDLabel: "unit-a",
+				hostnameLabel: "n1", instances.InstanceStateLabel: testRunningState, instances.UnitIDLabel: testUnitID,
 			},
 		},
 		{
@@ -81,9 +83,9 @@ func TestLabelControllerRefreshNodes(t *testing.T) {
 		},
 		{
 			name:    "label missing from the API response is kept without a patch",
-			current: map[string]string{instances.InstanceStateLabel: "STATE_RUNNING", instances.UnitIDLabel: "unit-a"},
+			current: map[string]string{instances.InstanceStateLabel: testRunningState, instances.UnitIDLabel: testUnitID},
 			desired: running,
-			want:    map[string]string{instances.InstanceStateLabel: "STATE_RUNNING", instances.UnitIDLabel: "unit-a"},
+			want:    map[string]string{instances.InstanceStateLabel: testRunningState, instances.UnitIDLabel: testUnitID},
 		},
 		{
 			name:    "stale higher waypoint is removed when the set shrinks",
@@ -94,7 +96,7 @@ func TestLabelControllerRefreshNodes(t *testing.T) {
 		{
 			name:          "uninitialized node is left to the cloud node controller",
 			current:       running,
-			desired:       map[string]string{instances.UnitIDLabel: "unit-a"},
+			desired:       map[string]string{instances.UnitIDLabel: testUnitID},
 			uninitialized: true,
 			want:          running,
 		},
@@ -122,7 +124,7 @@ func TestLabelControllerErrorDoesNotStopOtherNodes(t *testing.T) {
 			return nil, errors.New("instance not found")
 		}
 
-		return map[string]string{instances.UnitIDLabel: "unit-a"}, nil
+		return map[string]string{instances.UnitIDLabel: testUnitID}, nil
 	}
 	controller, kubeClient := newLabelTestController(t, source,
 		newLabelTestNode("broken", nil, false), newLabelTestNode("healthy", nil, false))
@@ -130,5 +132,5 @@ func TestLabelControllerErrorDoesNotStopOtherNodes(t *testing.T) {
 	controller.RefreshNodes(context.Background())
 
 	require.Empty(t, nodeLabels(t, kubeClient, "broken"))
-	require.Equal(t, map[string]string{instances.UnitIDLabel: "unit-a"}, nodeLabels(t, kubeClient, "healthy"))
+	require.Equal(t, map[string]string{instances.UnitIDLabel: testUnitID}, nodeLabels(t, kubeClient, "healthy"))
 }

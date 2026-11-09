@@ -2,7 +2,6 @@ dist/
 .DS_Store
 *.swp
 coverage.out
-aliaslint.so
 gokart_result.json
 golangci-lint.json
 tests.xml
@@ -10,3 +9,14 @@ coverage.xml
 .vscode/*
 .idea/*
 vendor/*
+.mise-data/
+.cache/
+bin/
+public/
+coverage.out.tmp
+coverage.html
+junit.xml
+gl-code-quality-report.json
+publish_artifacts.yml
+shas.txt
+variables.env

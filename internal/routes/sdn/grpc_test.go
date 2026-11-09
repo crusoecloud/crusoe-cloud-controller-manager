@@ -15,6 +15,18 @@ import (
 	region "gitlab.com/crusoeenergy/schemas/api/island/v2/region"
 )
 
+const (
+	testProject          = "proj"
+	testVPC              = "vpc"
+	testAllocationID     = "al-1"
+	testLocation         = "loc"
+	testReservation      = "rsv-1"
+	testNIC              = "nic-1"
+	testCIDR             = "10.0.1.0/24"
+	testOperationID      = "op-1"
+	testInternalLocation = "txdr-iah-dev"
+)
+
 // mustStatusWithErrorInfo builds a FAILED_PRECONDITION status carrying an
 // ErrorInfo detail, as the region server stamps on a destination conflict.
 func mustStatusWithErrorInfo(t *testing.T, reason, domain string) error {
@@ -125,23 +137,25 @@ func TestAllocationFromPB_RoundTrip(t *testing.T) {
 	t.Parallel()
 	created := time.Date(2026, 8, 31, 12, 0, 0, 0, time.UTC)
 	pb := &component.PodCIDRAllocation{
-		Id: "al-1",
+		Id: testAllocationID,
 		Context: &component.PodCIDRAllocationContext{
-			ProjectId: "proj", VpcNetworkId: "vpc", Location: "loc",
+			ProjectId: testProject, VpcNetworkId: testVPC, Location: testLocation,
 		},
-		VpcPrefixReservationId: "rsv-1",
-		NetworkInterfaceId:     "nic-1",
-		DestinationCidr:        "10.0.1.0/24",
+		VpcPrefixReservationId: testReservation,
+		NetworkInterfaceId:     testNIC,
+		DestinationCidr:        testCIDR,
 		NextHopIp:              "10.0.0.5",
 		CreatedAt:              timestamppb.New(created),
 	}
 	got := allocationFromPB(pb)
 	want := PodCIDRAllocation{
-		ID:                     "al-1",
-		Context:                PodCIDRAllocationContext{ProjectID: "proj", VPCNetworkID: "vpc", Location: "loc"},
-		VPCPrefixReservationID: "rsv-1",
-		NetworkInterfaceID:     "nic-1",
-		DestinationCIDR:        "10.0.1.0/24",
+		ID: testAllocationID,
+		Context: PodCIDRAllocationContext{
+			ProjectID: testProject, VPCNetworkID: testVPC, Location: testLocation,
+		},
+		VPCPrefixReservationID: testReservation,
+		NetworkInterfaceID:     testNIC,
+		DestinationCIDR:        testCIDR,
 		NextHopIP:              "10.0.0.5",
 		CreatedAt:              created,
 	}
@@ -167,7 +181,7 @@ func TestOperationFromPB_States(t *testing.T) {
 		{component.OperationState_OPERATION_STATE_UNSPECIFIED, OperationStateInProgress},
 	}
 	for _, tc := range cases {
-		op := operationFromPB(&component.Operation{OperationId: "op-1", OperationState: tc.pb})
+		op := operationFromPB(&component.Operation{OperationId: testOperationID, OperationState: tc.pb})
 		if op.State != tc.want {
 			t.Fatalf("state %v: want %v, got %v", tc.pb, tc.want, op.State)
 		}
@@ -184,7 +198,7 @@ func TestOperationFromPB_NilIsNil(t *testing.T) {
 func TestOperationFromPB_FailedCarriesErrorMessage(t *testing.T) {
 	t.Parallel()
 	op := operationFromPB(&component.Operation{
-		OperationId:    "op-1",
+		OperationId:    testOperationID,
 		OperationState: component.OperationState_OPERATION_STATE_FAILED,
 		Result:         &component.Operation_Error{Error: status.New(codes.Internal, "ovn failed").Proto()},
 	})
@@ -198,16 +212,16 @@ func TestOperationFromPB_FailedCarriesErrorMessage(t *testing.T) {
 
 func TestOperationFromPB_AllocationIDsFromBulkMetadata(t *testing.T) {
 	t.Parallel()
-	meta, err := anypb.New(&component.BulkOperationMetadata{ResourceIds: []string{"al-1", "al-2"}})
+	meta, err := anypb.New(&component.BulkOperationMetadata{ResourceIds: []string{testAllocationID, "al-2"}})
 	if err != nil {
 		t.Fatalf("packing metadata: %v", err)
 	}
 	op := operationFromPB(&component.Operation{
-		OperationId:    "op-1",
+		OperationId:    testOperationID,
 		OperationState: component.OperationState_OPERATION_STATE_SUCCEEDED,
 		Metadata:       meta,
 	})
-	if len(op.AllocationIDs) != 2 || op.AllocationIDs[0] != "al-1" || op.AllocationIDs[1] != "al-2" {
+	if len(op.AllocationIDs) != 2 || op.AllocationIDs[0] != testAllocationID || op.AllocationIDs[1] != "al-2" {
 		t.Fatalf("want [al-1 al-2], got %v", op.AllocationIDs)
 	}
 }
@@ -218,7 +232,7 @@ func TestOperationFromPB_AllocationIDsFromSingleMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("packing metadata: %v", err)
 	}
-	op := operationFromPB(&component.Operation{OperationId: "op-1", Metadata: meta})
+	op := operationFromPB(&component.Operation{OperationId: testOperationID, Metadata: meta})
 	if len(op.AllocationIDs) != 1 || op.AllocationIDs[0] != "al-9" {
 		t.Fatalf("want [al-9], got %v", op.AllocationIDs)
 	}
@@ -246,13 +260,13 @@ func TestPBContext(t *testing.T) {
 func TestListPodCIDRAllocationsQueryBuild(t *testing.T) {
 	t.Parallel()
 	q := ListPodCIDRAllocationsQuery{
-		PodCIDRAllocationIDs:    []string{"al-1"},
-		ProjectID:               "proj",
-		VPCNetworkID:            "vpc",
-		Location:                "loc",
-		VPCPrefixReservationIDs: []string{"rsv-1"},
-		NetworkInterfaceID:      "nic-1",
-		DestinationCIDR:         "10.0.1.0/24",
+		PodCIDRAllocationIDs:    []string{testAllocationID},
+		ProjectID:               testProject,
+		VPCNetworkID:            testVPC,
+		Location:                testLocation,
+		VPCPrefixReservationIDs: []string{testReservation},
+		NetworkInterfaceID:      testNIC,
+		DestinationCIDR:         testCIDR,
 	}
 	pb := &region.ListPodCIDRAllocationsQuery{
 		PodCidrAllocationIds:    q.PodCIDRAllocationIDs,
@@ -275,16 +289,16 @@ func TestListPodCIDRAllocationsQueryBuild(t *testing.T) {
 func TestInternalLocationName(t *testing.T) {
 	t.Parallel()
 	locs := []*component.Location{
-		{Name: "txdr-iah-dev", ExternalName: "us-southcentraldevelopment1-a"},
+		{Name: testInternalLocation, ExternalName: "us-southcentraldevelopment1-a"},
 		{Name: "other", ExternalName: "us-east1-a"},
 	}
 
 	got, err := internalLocationName(locs, "us-southcentraldevelopment1-a")
-	if err != nil || got != "txdr-iah-dev" {
+	if err != nil || got != testInternalLocation {
 		t.Fatalf("external name: got %q, %v", got, err)
 	}
-	got, err = internalLocationName(locs, "txdr-iah-dev")
-	if err != nil || got != "txdr-iah-dev" {
+	got, err = internalLocationName(locs, testInternalLocation)
+	if err != nil || got != testInternalLocation {
 		t.Fatalf("internal name passthrough: got %q, %v", got, err)
 	}
 	if _, err = internalLocationName(locs, "nowhere"); !errors.Is(err, ErrNotFound) {

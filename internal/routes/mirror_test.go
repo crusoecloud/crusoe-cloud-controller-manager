@@ -32,7 +32,7 @@ func newMirrorHarness() *mirrorHarness {
 	m := &PodCIDRMirror{
 		kubeClient: kube,
 		ciliumNodeLister: cache.NewGenericLister(
-			ciliumIndexer, schema.GroupResource{Group: "cilium.io", Resource: "ciliumnodes"}),
+			ciliumIndexer, schema.GroupResource{Group: "cilium.io", Resource: ciliumNodeResource}),
 		nodeLister: corev1listers.NewNodeLister(nodeIndexer),
 	}
 
@@ -66,10 +66,10 @@ func mirrorCiliumNode(name string, podCIDRs ...string) *unstructured.Unstructure
 	}
 
 	return &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "cilium.io/v2",
-		"kind":       "CiliumNode",
-		"metadata":   map[string]any{"name": name},
-		"spec":       map[string]any{"ipam": map[string]any{"podCIDRs": cidrs}},
+		"apiVersion":    testCiliumAPIVersion,
+		testKindKey:     ciliumNodeKind,
+		testMetadataKey: map[string]any{testNameKey: name},
+		testSpecKey:     map[string]any{"ipam": map[string]any{"podCIDRs": cidrs}},
 	}}
 }
 
@@ -272,7 +272,7 @@ func assertPatchSetsCIDR(t *testing.T, p clienttesting.PatchAction, cidr string)
 	if err := json.Unmarshal(p.GetPatch(), &body); err != nil {
 		t.Fatalf("unmarshal patch: %v", err)
 	}
-	spec, ok := body["spec"].(map[string]any)
+	spec, ok := body[testSpecKey].(map[string]any)
 	if !ok {
 		t.Fatalf("patch has no spec object: %s", p.GetPatch())
 	}

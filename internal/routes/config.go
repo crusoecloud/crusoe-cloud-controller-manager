@@ -16,6 +16,7 @@ import (
 // set together in native mode and absent in overlay; a partial set is a
 // misrendered config and must fail startup loudly.
 const (
+	sdnUseFakeEnabled = "true"
 	// RoutingModeEnv selects the routing mode: "overlay" (default) or "native".
 	RoutingModeEnv = "CRUSOE_ROUTING_MODE"
 	// VPCIDEnv maps to PodCIDRAllocationContext.vpc_network_id.
@@ -113,7 +114,7 @@ func LoadConfigFromEnv() (*Config, error) {
 		VPCID:                   os.Getenv(VPCIDEnv),
 		VPCPrefixReservationIDs: splitCommaList(os.Getenv(VPCPrefixReservationIDsEnv)),
 		SDNEndpoint:             withDefaultPort(os.Getenv(SDNEndpointEnv)),
-		SDNUseFake:              os.Getenv(SDNUseFakeEnv) == "true",
+		SDNUseFake:              os.Getenv(SDNUseFakeEnv) == sdnUseFakeEnabled,
 		SDNCertFile:             os.Getenv(SDNCertFileEnv),
 		SDNKeyFile:              os.Getenv(SDNKeyFileEnv),
 		SDNCAFile:               os.Getenv(SDNCAFileEnv),

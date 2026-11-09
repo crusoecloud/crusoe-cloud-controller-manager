@@ -14,6 +14,7 @@ const (
 	testLocation    = "us-east1-a"
 	testReservation = "rsv-pods"
 	testNIC         = "nic-1"
+	testNICB        = "nic-b"
 	testCIDR        = "10.100.4.0/24"
 )
 
@@ -343,7 +344,7 @@ func TestList_FilterIntersectionAndOrdering(t *testing.T) {
 		nic, cidr string
 	}{
 		{"nic-a", "10.100.3.0/24"},
-		{"nic-b", "10.100.1.0/24"},
+		{testNICB, "10.100.1.0/24"},
 		{"nic-c", "10.100.2.0/24"},
 	} {
 		op, err := f.CreatePodCIDRAllocations(context.Background(), createReq(c.nic, c.cidr))
@@ -376,12 +377,12 @@ func TestList_FilterIntersectionAndOrdering(t *testing.T) {
 	one, err := f.ListPodCIDRAllocations(context.Background(),
 		sdn.ListPodCIDRAllocationsQuery{
 			ProjectID: testProject, VPCNetworkID: testVPC,
-			VPCPrefixReservationIDs: []string{testReservation}, NetworkInterfaceID: "nic-b",
+			VPCPrefixReservationIDs: []string{testReservation}, NetworkInterfaceID: testNICB,
 		})
 	if err != nil {
 		t.Fatalf("list filtered: %v", err)
 	}
-	if len(one) != 1 || one[0].NetworkInterfaceID != "nic-b" {
+	if len(one) != 1 || one[0].NetworkInterfaceID != testNICB {
 		t.Fatalf("expected single nic-b match, got %+v", one)
 	}
 }
@@ -394,7 +395,7 @@ func TestListOps_BatchAndEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create op1: %v", err)
 	}
-	op2, err := f.CreatePodCIDRAllocations(context.Background(), createReq("nic-b", "10.0.2.0/24"))
+	op2, err := f.CreatePodCIDRAllocations(context.Background(), createReq(testNICB, "10.0.2.0/24"))
 	if err != nil {
 		t.Fatalf("create op2: %v", err)
 	}

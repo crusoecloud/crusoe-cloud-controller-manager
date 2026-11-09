@@ -20,7 +20,8 @@ import (
 )
 
 const (
-	informerResync = 30 * time.Minute
+	ciliumNodeResource = "ciliumnodes"
+	informerResync     = 30 * time.Minute
 	// crdPollInterval is how often the mirror re-checks discovery for the
 	// CiliumNode CRD before starting its informer.
 	crdPollInterval = 30 * time.Second
@@ -28,7 +29,7 @@ const (
 
 //nolint:gochecknoglobals // GVR is effectively a constant
 var ciliumNodeGVR = schema.GroupVersionResource{
-	Group: "cilium.io", Version: "v2", Resource: "ciliumnodes",
+	Group: "cilium.io", Version: "v2", Resource: ciliumNodeResource,
 }
 
 // StartPodCIDRMirrorWrapper adapts startPodCIDRMirror to the cloud-provider app

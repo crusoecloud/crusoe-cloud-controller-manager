@@ -7,22 +7,24 @@ import (
 )
 
 const (
-	envRoutingMode  = "CRUSOE_ROUTING_MODE"
-	envVPCID        = "CRUSOE_VPC_ID"
-	envReservation  = "CRUSOE_VPC_PREFIX_RESERVATION_IDS"
-	envProjectID    = "CRUSOE_PROJECT_ID"
-	envSDNEndpoint  = "REGION_ENDPOINT"
-	envSDNCert      = "CRUSOE_SDN_CERT_FILE"
-	envSDNKey       = "CRUSOE_SDN_KEY_FILE"
-	envSDNCA        = "CRUSOE_SDN_CA_FILE"
-	envSDNUseFake   = "CRUSOE_SDN_USE_FAKE"
-	testVPCID       = "net-abc"
-	testReservation = "rsv-pods"
-	testProjectID   = "proj-123"
-	testSDNEndpoint = "sdn.region.local:443"
-	testCertFile    = "/c.pem"
-	testKeyFile     = "/k.pem"
-	testCAFile      = "/ca.pem"
+	testReservationA = "rsv-a"
+	testReservationB = "rsv-b"
+	envRoutingMode   = "CRUSOE_ROUTING_MODE"
+	envVPCID         = "CRUSOE_VPC_ID"
+	envReservation   = "CRUSOE_VPC_PREFIX_RESERVATION_IDS"
+	envProjectID     = "CRUSOE_PROJECT_ID"
+	envSDNEndpoint   = "REGION_ENDPOINT"
+	envSDNCert       = "CRUSOE_SDN_CERT_FILE"
+	envSDNKey        = "CRUSOE_SDN_KEY_FILE"
+	envSDNCA         = "CRUSOE_SDN_CA_FILE"
+	envSDNUseFake    = "CRUSOE_SDN_USE_FAKE"
+	testVPCID        = "net-abc"
+	testReservation  = "rsv-pods"
+	testProjectID    = "proj-123"
+	testSDNEndpoint  = "sdn.region.local:443"
+	testCertFile     = "/c.pem"
+	testKeyFile      = "/k.pem"
+	testCAFile       = "/ca.pem"
 )
 
 type configCase struct {
@@ -59,7 +61,7 @@ func nativeEnv() map[string]string {
 		envVPCID:       testVPCID,
 		envReservation: testReservation,
 		envProjectID:   testProjectID,
-		envSDNUseFake:  "true",
+		envSDNUseFake:  sdnUseFakeEnabled,
 	}
 }
 
@@ -90,7 +92,7 @@ func configCases() []configCase {
 			}(),
 			check: func(t *testing.T, cfg *Config) {
 				t.Helper()
-				if !slices.Equal(cfg.VPCPrefixReservationIDs, []string{"rsv-a", "rsv-b", "rsv-c"}) {
+				if !slices.Equal(cfg.VPCPrefixReservationIDs, []string{testReservationA, testReservationB, "rsv-c"}) {
 					t.Fatalf("expected trimmed 3-id list, got %v", cfg.VPCPrefixReservationIDs)
 				}
 			},
@@ -128,7 +130,7 @@ func sdnFakeConfigCases() []configCase {
 	return []configCase{
 		{
 			name:  "overlay ignores sdn fake opt-in",
-			env:   map[string]string{envRoutingMode: RoutingModeOverlay, envSDNUseFake: "true"},
+			env:   map[string]string{envRoutingMode: RoutingModeOverlay, envSDNUseFake: sdnUseFakeEnabled},
 			check: checkOverlay,
 		},
 		{

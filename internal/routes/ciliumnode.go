@@ -7,6 +7,8 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+const ciliumNodeKind = "CiliumNode"
+
 // ErrNotCiliumNode indicates the supplied object is not a CiliumNode
 // unstructured value.
 var ErrNotCiliumNode = errors.New("object is not a CiliumNode unstructured")
@@ -25,7 +27,7 @@ func ciliumNodeFromUnstructured(u *unstructured.Unstructured) (*ciliumNode, erro
 	if u == nil || u.Object == nil {
 		return nil, ErrNotCiliumNode
 	}
-	if kind := u.GetKind(); kind != "" && kind != "CiliumNode" {
+	if kind := u.GetKind(); kind != "" && kind != ciliumNodeKind {
 		return nil, fmt.Errorf("%w: kind=%q", ErrNotCiliumNode, kind)
 	}
 

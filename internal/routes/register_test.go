@@ -30,8 +30,8 @@ func TestWaitForCiliumNodeCRD_ServedResourceReturns(t *testing.T) {
 		t.Fatalf("fake clientset discovery is not a FakeDiscovery")
 	}
 	disco.Resources = []*metav1.APIResourceList{{
-		GroupVersion: "cilium.io/v2",
-		APIResources: []metav1.APIResource{{Name: "ciliumnodes"}},
+		GroupVersion: testCiliumAPIVersion,
+		APIResources: []metav1.APIResource{{Name: ciliumNodeResource}},
 	}}
 
 	if err := waitForCiliumNodeCRD(context.Background(), disco); err != nil {

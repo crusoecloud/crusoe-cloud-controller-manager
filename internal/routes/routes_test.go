@@ -19,8 +19,9 @@ import (
 )
 
 const (
-	rtCIDR  = "10.0.0.0/24"
-	rtRsvID = "rsv-1"
+	rtAllocationID = "al-1"
+	rtCIDR         = "10.0.0.0/24"
+	rtRsvID        = "rsv-1"
 )
 
 // nodeListerFrom builds a NodeLister backed by an indexer seeded with nodes.
@@ -96,7 +97,7 @@ func TestListRoutes_MapsAllocationToNode(t *testing.T) {
 
 	fake := sdn.NewLoggingFakeClient()
 	fake.SeedAllocation(&sdn.PodCIDRAllocation{
-		ID: "al-1", NetworkInterfaceID: nicMatchingID, DestinationCIDR: rtCIDR,
+		ID: rtAllocationID, NetworkInterfaceID: nicMatchingID, DestinationCIDR: rtCIDR,
 		VPCPrefixReservationID: rtRsvID, Context: rtContext(),
 	})
 
@@ -111,7 +112,7 @@ func TestListRoutes_MapsAllocationToNode(t *testing.T) {
 		t.Fatalf("want 1 route, got %d", len(routes))
 	}
 	got := routes[0]
-	if got.Name != "al-1" || string(got.TargetNode) != nicNodeName || got.DestinationCIDR != rtCIDR {
+	if got.Name != rtAllocationID || string(got.TargetNode) != nicNodeName || got.DestinationCIDR != rtCIDR {
 		t.Fatalf("unexpected route %+v", got)
 	}
 }
@@ -175,7 +176,7 @@ func TestListRoutes_UnresolvableNICAttributedByPodCIDR(t *testing.T) {
 	// The allocation's NIC is unknown (resolution failed), so only the node's
 	// pod cidr can attribute it, which protects it from orphan GC.
 	fake.SeedAllocation(&sdn.PodCIDRAllocation{
-		ID: "al-1", NetworkInterfaceID: nicMatchingID, DestinationCIDR: rtCIDR,
+		ID: rtAllocationID, NetworkInterfaceID: nicMatchingID, DestinationCIDR: rtCIDR,
 		VPCPrefixReservationID: rtRsvID, Context: rtContext(),
 	})
 
@@ -232,7 +233,7 @@ func TestListRoutes_SteadyStateZeroAPICalls(t *testing.T) {
 
 	fake := sdn.NewLoggingFakeClient()
 	fake.SeedAllocation(&sdn.PodCIDRAllocation{
-		ID: "al-1", NetworkInterfaceID: nicMatchingID, DestinationCIDR: rtCIDR,
+		ID: rtAllocationID, NetworkInterfaceID: nicMatchingID, DestinationCIDR: rtCIDR,
 		VPCPrefixReservationID: rtRsvID, Context: rtContext(),
 	})
 
@@ -443,13 +444,13 @@ func TestCreateRoute_MultiReservationContainment(t *testing.T) {
 
 	fake := sdn.NewLoggingFakeClient()
 	fake.Reservations = []sdn.VPCPrefixReservation{
-		{ID: "rsv-a", Prefix: "10.0.0.0/16"},
-		{ID: "rsv-b", Prefix: "10.1.0.0/16"}, // both create cidrs are contained here
+		{ID: testReservationA, Prefix: "10.0.0.0/16"},
+		{ID: testReservationB, Prefix: "10.1.0.0/16"}, // both create cidrs are contained here
 	}
 	counting := &countingReservationClient{LoggingFakeClient: fake}
 
 	cfg := rtConfig()
-	cfg.VPCPrefixReservationIDs = []string{"rsv-a", "rsv-b"}
+	cfg.VPCPrefixReservationIDs = []string{testReservationA, testReservationB}
 	r := newCloudRoutes(cfg, fake, m)
 	r.sdn = counting
 	r.SetNodeLister(nodeListerFrom(t, rtNode(nicInstanceID)))
@@ -459,8 +460,8 @@ func TestCreateRoute_MultiReservationContainment(t *testing.T) {
 		if err := r.CreateRoute(context.Background(), "cluster", "hint", route); err != nil {
 			t.Fatalf("CreateRoute multi-reservation (%s): %v", cidr, err)
 		}
-		allocs := allocsForCIDR(t, fake, cidr, "rsv-a", "rsv-b")
-		if len(allocs) != 1 || allocs[0].VPCPrefixReservationID != "rsv-b" {
+		allocs := allocsForCIDR(t, fake, cidr, testReservationA, testReservationB)
+		if len(allocs) != 1 || allocs[0].VPCPrefixReservationID != testReservationB {
 			t.Fatalf("want allocation for %s carved from rsv-b, got %+v", cidr, allocs)
 		}
 	}

@@ -8,9 +8,8 @@ import (
 	context "context"
 	reflect "reflect"
 
-	gomock "github.com/golang/mock/gomock"
-
 	sdn "github.com/crusoecloud/crusoe-cloud-controller-manager/internal/routes/sdn"
+	gomock "github.com/golang/mock/gomock"
 )
 
 // MockPodCIDRAllocationClient is a mock of PodCIDRAllocationClient interface.
@@ -81,21 +80,6 @@ func (mr *MockPodCIDRAllocationClientMockRecorder) ListPodCIDRAllocationOperatio
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPodCIDRAllocationOperations", reflect.TypeOf((*MockPodCIDRAllocationClient)(nil).ListPodCIDRAllocationOperations), ctx, q)
 }
 
-// ListVPCPrefixReservations mocks base method.
-func (m *MockPodCIDRAllocationClient) ListVPCPrefixReservations(ctx context.Context, ids []string) ([]sdn.VPCPrefixReservation, error) {
-	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ListVPCPrefixReservations", ctx, ids)
-	ret0, _ := ret[0].([]sdn.VPCPrefixReservation)
-	ret1, _ := ret[1].(error)
-	return ret0, ret1
-}
-
-// ListVPCPrefixReservations indicates an expected call of ListVPCPrefixReservations.
-func (mr *MockPodCIDRAllocationClientMockRecorder) ListVPCPrefixReservations(ctx, ids interface{}) *gomock.Call {
-	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListVPCPrefixReservations", reflect.TypeOf((*MockPodCIDRAllocationClient)(nil).ListVPCPrefixReservations), ctx, ids)
-}
-
 // ListPodCIDRAllocations mocks base method.
 func (m *MockPodCIDRAllocationClient) ListPodCIDRAllocations(ctx context.Context, q sdn.ListPodCIDRAllocationsQuery) ([]sdn.PodCIDRAllocation, error) {
 	m.ctrl.T.Helper()
@@ -109,6 +93,21 @@ func (m *MockPodCIDRAllocationClient) ListPodCIDRAllocations(ctx context.Context
 func (mr *MockPodCIDRAllocationClientMockRecorder) ListPodCIDRAllocations(ctx, q interface{}) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListPodCIDRAllocations", reflect.TypeOf((*MockPodCIDRAllocationClient)(nil).ListPodCIDRAllocations), ctx, q)
+}
+
+// ListVPCPrefixReservations mocks base method.
+func (m *MockPodCIDRAllocationClient) ListVPCPrefixReservations(ctx context.Context, ids []string) ([]sdn.VPCPrefixReservation, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "ListVPCPrefixReservations", ctx, ids)
+	ret0, _ := ret[0].([]sdn.VPCPrefixReservation)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// ListVPCPrefixReservations indicates an expected call of ListVPCPrefixReservations.
+func (mr *MockPodCIDRAllocationClientMockRecorder) ListVPCPrefixReservations(ctx, ids interface{}) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListVPCPrefixReservations", reflect.TypeOf((*MockPodCIDRAllocationClient)(nil).ListVPCPrefixReservations), ctx, ids)
 }
 
 // ResolveLocation mocks base method.

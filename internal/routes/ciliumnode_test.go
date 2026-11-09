@@ -9,6 +9,14 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 )
 
+const (
+	testCiliumAPIVersion = "cilium.io/v2"
+	testKindKey          = "kind"
+	testNameKey          = "name"
+	testMetadataKey      = "metadata"
+	testSpecKey          = "spec"
+)
+
 // NOTE: testdata/ciliumnode.json is a HAND-WRITTEN fixture matching the
 // cilium.io/v2 CiliumNode CRD shape (metadata + spec.ipam.podCIDRs). Per section 18 of
 // the LLD it MUST be replaced with an object captured from a real CMK
@@ -47,10 +55,10 @@ func TestCiliumNodeFromUnstructured_MissingIPAM(t *testing.T) {
 	t.Parallel()
 	// A CiliumNode before cilium has populated spec.ipam.podCIDRs.
 	u := &unstructured.Unstructured{Object: map[string]any{
-		"apiVersion": "cilium.io/v2",
-		"kind":       "CiliumNode",
-		"metadata":   map[string]any{"name": "fresh-node"},
-		"spec":       map[string]any{},
+		"apiVersion":    testCiliumAPIVersion,
+		testKindKey:     ciliumNodeKind,
+		testMetadataKey: map[string]any{testNameKey: "fresh-node"},
+		testSpecKey:     map[string]any{},
 	}}
 	cn, err := ciliumNodeFromUnstructured(u)
 	if err != nil {
@@ -65,9 +73,9 @@ func TestCiliumNodeFromUnstructured_Malformed(t *testing.T) {
 	t.Parallel()
 	// podCIDRs present but wrong type (a string, not a []string).
 	u := &unstructured.Unstructured{Object: map[string]any{
-		"kind":     "CiliumNode",
-		"metadata": map[string]any{"name": "bad-node"},
-		"spec": map[string]any{
+		testKindKey:     ciliumNodeKind,
+		testMetadataKey: map[string]any{testNameKey: "bad-node"},
+		testSpecKey: map[string]any{
 			"ipam": map[string]any{"podCIDRs": "10.100.4.0/24"},
 		},
 	}}
@@ -79,8 +87,8 @@ func TestCiliumNodeFromUnstructured_Malformed(t *testing.T) {
 func TestCiliumNodeFromUnstructured_WrongKind(t *testing.T) {
 	t.Parallel()
 	u := &unstructured.Unstructured{Object: map[string]any{
-		"kind":     "Node",
-		"metadata": map[string]any{"name": "n"},
+		testKindKey:     "Node",
+		testMetadataKey: map[string]any{testNameKey: "n"},
 	}}
 	if _, err := ciliumNodeFromUnstructured(u); err == nil {
 		t.Fatalf("expected ErrNotCiliumNode for wrong kind")

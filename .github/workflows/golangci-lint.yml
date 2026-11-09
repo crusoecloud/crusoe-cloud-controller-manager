@@ -14,9 +14,27 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - name: Read the project linter version
+        id: tooling
+        run: |
+          python3 - <<'PYTHON'
+          import os
+          import tomllib
+          with open("mise.toml", "rb") as config_file:
+              config = tomllib.load(config_file)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"golangci_lint=v{config['tools']['golangci-lint']}", file=output)
+          PYTHON
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v6
+        uses: golangci/golangci-lint-action@v8
         with:
-          version: v1.64.8
-          install-mode: goinstall
+          version: ${{ steps.tooling.outputs.golangci_lint }}
           args: "--timeout=5m"
+
+      - name: Check formatting
+        run: |
+          golangci-lint fmt --diff ./... > formatting.diff
+          if [ -s formatting.diff ]; then
+            cat formatting.diff
+            exit 1
+          fi
