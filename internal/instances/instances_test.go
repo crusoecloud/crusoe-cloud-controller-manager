@@ -18,18 +18,25 @@ import (
 )
 
 const (
-	TESTInstanceID   = "2480b2f8-d63a-401e-90ff-0d79b5b3e007"
-	TESTNodeName     = "node1"
-	TestInstanceType = "c1a.2x"
-	TESTHostname     = "testhost-1"
-	ProviderIDPrefix = "crusoe://"
-	CrusoeProjectID  = "CRUSOE_PROJECT_ID"
-	TestProjectID    = "1841af90-a4f6-4412-8b23-b7035a6c72ae"
-	TestLocation     = "us-easttesting1-a"
-	TestUnitID       = "75e92d94-a380-4ceb-9232-4c356923b468"
-	TestWaypointID1  = "0d65e5ff-5349-5c07-8ef6-7121ef9a15f6"
-	TestWaypointID2  = "1f3c8ab2-6d21-4e70-9a55-2b8e4c1d7f90"
-	TestWaypointID3  = "9b4e7d10-3c85-42af-8e61-5a7f0c2b6d34"
+	TestPrivateIPv4       = "10.0.0.1"
+	TestPublicIPv4        = "192.168.0.1"
+	TestStateShutoff      = "STATE_SHUTOFF"
+	TestUnitLabelKey      = "crusoe.ai/unit.id"
+	TestWaypoint1LabelKey = "crusoe.ai/waypoint.1.id"
+	TestWaypoint2LabelKey = "crusoe.ai/waypoint.2.id"
+	TestWaypoint3LabelKey = "crusoe.ai/waypoint.3.id"
+	TESTInstanceID        = "2480b2f8-d63a-401e-90ff-0d79b5b3e007"
+	TESTNodeName          = "node1"
+	TestInstanceType      = "c1a.2x"
+	TESTHostname          = "testhost-1"
+	ProviderIDPrefix      = "crusoe://"
+	CrusoeProjectID       = "CRUSOE_PROJECT_ID"
+	TestProjectID         = "1841af90-a4f6-4412-8b23-b7035a6c72ae"
+	TestLocation          = "us-easttesting1-a"
+	TestUnitID            = "75e92d94-a380-4ceb-9232-4c356923b468"
+	TestWaypointID1       = "0d65e5ff-5349-5c07-8ef6-7121ef9a15f6"
+	TestWaypointID2       = "1f3c8ab2-6d21-4e70-9a55-2b8e4c1d7f90"
+	TestWaypointID3       = "9b4e7d10-3c85-42af-8e61-5a7f0c2b6d34"
 )
 
 func TestNodeAddresses(t *testing.T) {
@@ -48,8 +55,8 @@ func TestNodeAddresses(t *testing.T) {
 			{
 				Ips: []v1alpha5.IpAddresses{
 					{
-						PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: "10.0.0.1"},
-						PublicIpv4:  &v1alpha5.PublicIpv4Address{Address: "192.168.0.1"},
+						PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: TestPrivateIPv4},
+						PublicIpv4:  &v1alpha5.PublicIpv4Address{Address: TestPublicIPv4},
 					},
 				},
 			},
@@ -61,8 +68,8 @@ func TestNodeAddresses(t *testing.T) {
 	addresses, err := instanceService.NodeAddresses(context.Background(), types.NodeName(TESTNodeName))
 	require.NoError(t, err)
 	require.Len(t, addresses, 3)
-	require.Equal(t, "10.0.0.1", addresses[0].Address)
-	require.Equal(t, "192.168.0.1", addresses[1].Address)
+	require.Equal(t, TestPrivateIPv4, addresses[0].Address)
+	require.Equal(t, TestPublicIPv4, addresses[1].Address)
 	require.Equal(t, "node1.us-easttesting1-a.compute.internal", addresses[2].Address)
 }
 
@@ -78,7 +85,7 @@ func TestInstanceMetadataNoNetworkInterfaces(t *testing.T) {
 		Id:       TESTInstanceID,
 		Name:     TESTNodeName,
 		Location: TestLocation,
-		State:    "STATE_SHUTOFF",
+		State:    TestStateShutoff,
 	}, nil, nil)
 
 	node := &v1.Node{Spec: v1.NodeSpec{ProviderID: ProviderIDPrefix + TESTInstanceID}}
@@ -99,7 +106,7 @@ func TestNodeAddressesNoPublicIP(t *testing.T) {
 	instanceService := instances.NewCrusoeInstances(mockClient)
 	mockClient.EXPECT().GetInstanceByName(gomock.Any(), TESTNodeName).Return(&v1alpha5.InstanceV1Alpha5{
 		NetworkInterfaces: []v1alpha5.NetworkInterface{
-			{Ips: []v1alpha5.IpAddresses{{PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: "10.0.0.1"}}}},
+			{Ips: []v1alpha5.IpAddresses{{PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: TestPrivateIPv4}}}},
 		},
 		Name:     TESTNodeName,
 		Location: TestLocation,
@@ -109,7 +116,7 @@ func TestNodeAddressesNoPublicIP(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, addresses, 2)
 	require.Equal(t, v1.NodeInternalIP, addresses[0].Type)
-	require.Equal(t, "10.0.0.1", addresses[0].Address)
+	require.Equal(t, TestPrivateIPv4, addresses[0].Address)
 	require.Equal(t, v1.NodeHostName, addresses[1].Type)
 }
 
@@ -126,7 +133,7 @@ func TestNodeAddressesEmptyPublicIP(t *testing.T) {
 	mockClient.EXPECT().GetInstanceByName(gomock.Any(), TESTNodeName).Return(&v1alpha5.InstanceV1Alpha5{
 		NetworkInterfaces: []v1alpha5.NetworkInterface{
 			{Ips: []v1alpha5.IpAddresses{{
-				PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: "10.0.0.1"},
+				PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: TestPrivateIPv4},
 				PublicIpv4:  &v1alpha5.PublicIpv4Address{Type_: "dynamic"},
 			}}},
 		},
@@ -181,7 +188,7 @@ func TestInstanceShutdownByProviderID(t *testing.T) {
 	instanceService := instances.NewCrusoeInstances(mockClient)
 
 	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(&v1alpha5.InstanceV1Alpha5{
-		State: "STATE_SHUTOFF",
+		State: TestStateShutoff,
 	}, nil, nil)
 
 	shutdown, err := instanceService.InstanceShutdownByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
@@ -235,8 +242,8 @@ func TestInstanceMetadata(t *testing.T) {
 			{
 				Ips: []v1alpha5.IpAddresses{
 					{
-						PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: "10.0.0.1"},
-						PublicIpv4:  &v1alpha5.PublicIpv4Address{Address: "192.168.0.1"},
+						PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: TestPrivateIPv4},
+						PublicIpv4:  &v1alpha5.PublicIpv4Address{Address: TestPublicIPv4},
 					},
 				},
 			},
@@ -273,8 +280,8 @@ func TestNodeAddressesByProviderID(t *testing.T) {
 			{
 				Ips: []v1alpha5.IpAddresses{
 					{
-						PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: "10.0.0.1"},
-						PublicIpv4:  &v1alpha5.PublicIpv4Address{Address: "192.168.0.1"},
+						PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: TestPrivateIPv4},
+						PublicIpv4:  &v1alpha5.PublicIpv4Address{Address: TestPublicIPv4},
 					},
 				},
 			},
@@ -286,8 +293,8 @@ func TestNodeAddressesByProviderID(t *testing.T) {
 	addresses, err := instanceService.NodeAddressesByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
 	require.NoError(t, err)
 	require.Len(t, addresses, 3)
-	require.Equal(t, "10.0.0.1", addresses[0].Address)
-	require.Equal(t, "192.168.0.1", addresses[1].Address)
+	require.Equal(t, TestPrivateIPv4, addresses[0].Address)
+	require.Equal(t, TestPublicIPv4, addresses[1].Address)
 	require.Equal(t, fmt.Sprintf("%s.%s.compute.internal", TESTNodeName, TestLocation), addresses[2].Address)
 }
 
@@ -351,7 +358,7 @@ func TestInstanceShutdown(t *testing.T) {
 	}, nil)
 
 	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(&v1alpha5.InstanceV1Alpha5{
-		State: "STATE_SHUTOFF",
+		State: TestStateShutoff,
 	}, nil, nil)
 
 	node := &v1.Node{
@@ -403,51 +410,51 @@ func TestInstanceMetadataUnitAndWaypointLabels(t *testing.T) {
 	}{
 		{
 			name:         "fields absent for backward compatibility",
-			absentLabels: []string{"crusoe.ai/unit.id", "crusoe.ai/waypoint.1.id"},
+			absentLabels: []string{TestUnitLabelKey, TestWaypoint1LabelKey},
 		},
 		{
 			name:           "unit id only",
 			unitID:         TestUnitID,
-			expectedLabels: map[string]string{"crusoe.ai/unit.id": TestUnitID},
-			absentLabels:   []string{"crusoe.ai/waypoint.1.id"},
+			expectedLabels: map[string]string{TestUnitLabelKey: TestUnitID},
+			absentLabels:   []string{TestWaypoint1LabelKey},
 		},
 		{
 			name:        "two waypoints split into two labels",
 			unitID:      TestUnitID,
 			waypointIDs: []string{TestWaypointID1, TestWaypointID2},
 			expectedLabels: map[string]string{
-				"crusoe.ai/unit.id":       TestUnitID,
-				"crusoe.ai/waypoint.1.id": TestWaypointID1,
-				"crusoe.ai/waypoint.2.id": TestWaypointID2,
+				TestUnitLabelKey:      TestUnitID,
+				TestWaypoint1LabelKey: TestWaypointID1,
+				TestWaypoint2LabelKey: TestWaypointID2,
 			},
-			absentLabels: []string{"crusoe.ai/waypoint.3.id"},
+			absentLabels: []string{TestWaypoint3LabelKey},
 		},
 		{
 			name:        "comma separated value in a single element is split",
 			waypointIDs: []string{TestWaypointID1 + "," + TestWaypointID2},
 			expectedLabels: map[string]string{
-				"crusoe.ai/waypoint.1.id": TestWaypointID1,
-				"crusoe.ai/waypoint.2.id": TestWaypointID2,
+				TestWaypoint1LabelKey: TestWaypointID1,
+				TestWaypoint2LabelKey: TestWaypointID2,
 			},
-			absentLabels: []string{"crusoe.ai/waypoint.3.id"},
+			absentLabels: []string{TestWaypoint3LabelKey},
 		},
 		{
 			name:         "empty values do not produce labels",
 			waypointIDs:  []string{"", "  "},
-			absentLabels: []string{"crusoe.ai/waypoint.1.id"},
+			absentLabels: []string{TestWaypoint1LabelKey},
 		},
 		{
 			name:         "whitespace only unit id does not produce a label",
 			unitID:       "   ",
-			absentLabels: []string{"crusoe.ai/unit.id"},
+			absentLabels: []string{TestUnitLabelKey},
 		},
 		{
 			name:        "more than two waypoints are all labelled",
 			waypointIDs: []string{TestWaypointID1, TestWaypointID2, TestWaypointID3},
 			expectedLabels: map[string]string{
-				"crusoe.ai/waypoint.1.id": TestWaypointID1,
-				"crusoe.ai/waypoint.2.id": TestWaypointID2,
-				"crusoe.ai/waypoint.3.id": TestWaypointID3,
+				TestWaypoint1LabelKey: TestWaypointID1,
+				TestWaypoint2LabelKey: TestWaypointID2,
+				TestWaypoint3LabelKey: TestWaypointID3,
 			},
 			absentLabels: []string{"crusoe.ai/waypoint.4.id"},
 		},
@@ -455,10 +462,10 @@ func TestInstanceMetadataUnitAndWaypointLabels(t *testing.T) {
 			name:        "duplicate waypoints keep contiguous numbering",
 			waypointIDs: []string{TestWaypointID1, TestWaypointID1},
 			expectedLabels: map[string]string{
-				"crusoe.ai/waypoint.1.id": TestWaypointID1,
-				"crusoe.ai/waypoint.2.id": TestWaypointID1,
+				TestWaypoint1LabelKey: TestWaypointID1,
+				TestWaypoint2LabelKey: TestWaypointID1,
 			},
-			absentLabels: []string{"crusoe.ai/waypoint.3.id"},
+			absentLabels: []string{TestWaypoint3LabelKey},
 		},
 	}
 
@@ -477,8 +484,8 @@ func TestInstanceMetadataUnitAndWaypointLabels(t *testing.T) {
 					{
 						Ips: []v1alpha5.IpAddresses{
 							{
-								PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: "10.0.0.1"},
-								PublicIpv4:  &v1alpha5.PublicIpv4Address{Address: "192.168.0.1"},
+								PrivateIpv4: &v1alpha5.PrivateIpv4Address{Address: TestPrivateIPv4},
+								PublicIpv4:  &v1alpha5.PublicIpv4Address{Address: TestPublicIPv4},
 							},
 						},
 					},

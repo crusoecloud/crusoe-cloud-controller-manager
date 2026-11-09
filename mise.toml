@@ -1,0 +1,43 @@
+min_version = "2026.10.17"
+
+[tools]
+go = "1.26.10"
+golangci-lint = "2.12.2"
+gotestsum = "1.13.0"
+"go:github.com/boumenot/gocover-cobertura" = "1.5.0"
+
+[settings]
+experimental = true
+lockfile = true
+
+[task_config]
+includes = [
+  "{{ env.CRUSOE_TASKS_URL | default(value='git::https://git@gitlab.com/crusoeenergy/tools.git//tasks?ref=master') }}",
+]
+
+[tasks.check]
+description = "Run the shared Go tests and lint/format checks in order"
+run = [
+  "mise run go:mod-tidy:check",
+  "mise run go:test:cover",
+  "mise run go:test:race",
+  "mise run go:lint:check",
+]
+
+# Preserve the existing internal build metadata inputs. Deterministic shared
+# builds intentionally use the fixed shared flags instead.
+[vars]
+build_flags = """
+-ldflags=-X 'github.com/crusoecloud/crusoe-cloud-controller-manager/internal/ccm.version={{ env.CRUSOE_CLOUD_CONTROLLER_MANAGER_VERSION | default(value='') }}' -X 'github.com/crusoecloud/crusoe-cloud-controller-manager/internal/ccm.name={{ env.CRUSOE_CLOUD_CONTROLLER_MANAGER_NAME | default(value='') }}'
+"""
+
+[tasks.run]
+description = "Run the controller with the project Go toolchain"
+run = "go run ./cmd/crusoe-cloud-controller-manager"
+
+[tasks.dev]
+description = "Run local race tests and the repository's lint/format checks"
+run = [
+  { task = "go:test:race" },
+  { task = "go:lint:check" },
+]

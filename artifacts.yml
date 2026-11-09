@@ -1,0 +1,7 @@
+version: 2
+
+images:
+  crusoe-cloud-controller-manager:
+    path: .
+    go: [cmd/crusoe-cloud-controller-manager]
+    platforms: [linux/amd64]

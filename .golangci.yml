@@ -1,42 +1,10 @@
-# see https://golangci-lint.run/usage/configuration/
-linters-settings:
-  errcheck:
-    # report about not checking of errors in type assertions: `a := b.(MyStruct)`;
-    # default is false: such cases aren't reported by default.
-    check-type-assertions: true
-
-    # report about assignment of errors to blank identifier: `num, _ := strconv.Atoi(numStr)`;
-    # default is false: such cases aren't reported by default.
-    check-blank: true
-  govet:
-    enable:
-      - shadow
-  gci:
-    sections:
-      - standard
-      - default
-      - prefix(gitlab.com/crusoeenergy)
-  gocritic:
-    enabled-tags:
-      - diagnostic
-      - experimental
-      - opinionated
-      - performance
-      - style
-    disabled-checks:
-      - commentedOutCode
-  whitespace:
-    multi-if: true # Enforces newlines (or comments) after every multi-line if statement
-  gosec:
-    config:
-      global:
-        audit: true
-  gomoddirectives:
-    replace-allow-list:
-      - github.com/crusoecloud/client-go
-
+version: "2"
+run:
+  timeout: 10m
+  tests: true
 linters:
-  disable-all: true
+  # Keep the existing explicit analyzer set; gosimple/stylecheck are part of staticcheck in v2.
+  default: none
   enable:
     - asciicheck
     - bodyclose
@@ -50,23 +18,18 @@ linters:
     - forbidigo
     - forcetypeassert
     - funlen
-    - gci
-    - gochecknoinits
     - gochecknoglobals
+    - gochecknoinits
     - gocognit
     - goconst
     - gocritic
     - gocyclo
     - godot
-    - gofmt
-    - gofumpt
     - goheader
-    - goimports
     - gomoddirectives
     - gomodguard
     - goprintffuncname
     - gosec
-    - gosimple
     - govet
     - ineffassign
     - lll
@@ -86,28 +49,72 @@ linters:
     - rowserrcheck
     - sqlclosecheck
     - staticcheck
-    - stylecheck
     - tagliatelle
     - testpackage
     - thelper
     - tparallel
-    - typecheck
     - unconvert
     - unparam
     - unused
     - wastedassign
     - whitespace
     - wrapcheck
-
-issues:
-  # Excluding configuration per-path, per-linter, per-text and per-source
-  exclude-rules:
-    # Exclude lll issues for long lines with go:generate
-    - linters:
-        - lll
-      source: "^//go:generate "
-
-run:
-  # include test  files or not
-  tests: true
-
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    gocritic:
+      disabled-checks:
+        - commentedOutCode
+      enabled-tags:
+        - diagnostic
+        - experimental
+        - opinionated
+        - performance
+        - style
+    gomoddirectives:
+      replace-allow-list:
+        - github.com/crusoecloud/client-go
+    gosec:
+      config:
+        global:
+          audit: true
+    govet:
+      enable:
+        - shadow
+    whitespace:
+      multi-if: true
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - linters:
+          - lll
+        source: '^//go:generate '
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+# Configured formatters are also checked by run and applied by run --fix.
+formatters:
+  enable:
+    - gci
+    - gofmt
+    - gofumpt
+    - goimports
+  settings:
+    gci:
+      sections:
+        - standard
+        - default
+        - prefix(gitlab.com/crusoeenergy)
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
