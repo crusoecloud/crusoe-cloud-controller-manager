@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/crusoecloud/crusoe-cloud-controller-manager/internal/instances"
 	v1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -18,12 +19,14 @@ import (
 	v1core "k8s.io/client-go/kubernetes/typed/core/v1"
 	v1lister "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/util/flowcontrol"
 	cloudprovider "k8s.io/cloud-provider"
 	cloudproviderapi "k8s.io/cloud-provider/api"
 	cloudnodeutil "k8s.io/cloud-provider/node/helpers"
 	controllersmetrics "k8s.io/component-base/metrics/prometheus/controllers"
 	nodeutil "k8s.io/component-helpers/node/util"
 	"k8s.io/klog/v2"
+	"k8s.io/utils/clock"
 )
 
 const (
@@ -58,6 +61,8 @@ type CloudNodeLifecycleController struct {
 	// check node status posted from kubelet. This value should be lower than nodeMonitorGracePeriod
 	// set in controller-manager
 	nodeMonitorPeriod time.Duration
+	nodeBackoff       *flowcontrol.Backoff
+	clock             clock.Clock
 }
 
 func NewCloudNodeLifecycleController(
@@ -65,6 +70,22 @@ func NewCloudNodeLifecycleController(
 	kubeClient clientset.Interface,
 	cloud cloudprovider.Interface,
 	nodeMonitorPeriod time.Duration,
+) (*CloudNodeLifecycleController, error) {
+	return NewCloudNodeLifecycleControllerWithClock(
+		nodeInformer,
+		kubeClient,
+		cloud,
+		nodeMonitorPeriod,
+		clock.RealClock{},
+	)
+}
+
+func NewCloudNodeLifecycleControllerWithClock(
+	nodeInformer coreinformers.NodeInformer,
+	kubeClient clientset.Interface,
+	cloud cloudprovider.Interface,
+	nodeMonitorPeriod time.Duration,
+	clk clock.Clock,
 ) (*CloudNodeLifecycleController, error) {
 	eventBroadcaster := record.NewBroadcaster()
 	recorder := eventBroadcaster.NewRecorder(scheme.Scheme, v1.EventSource{Component: "cloud-node-lifecycle-controller"})
@@ -83,6 +104,17 @@ func NewCloudNodeLifecycleController(
 		return nil, ErrInstancesNotSupported
 	}
 
+	if clk == nil {
+		clk = clock.RealClock{}
+	}
+
+	initialBackoff := nodeMonitorPeriod
+	if initialBackoff <= 0 {
+		initialBackoff = 5 * time.Second
+	}
+	maxBackoff := max(instances.InstanceNotFoundInterval, initialBackoff)
+	backoff := flowcontrol.NewFakeBackOff(initialBackoff, maxBackoff, clk)
+
 	c := &CloudNodeLifecycleController{
 		kubeClient:        kubeClient,
 		nodeLister:        nodeInformer.Lister(),
@@ -90,6 +122,8 @@ func NewCloudNodeLifecycleController(
 		recorder:          recorder,
 		cloud:             cloud,
 		nodeMonitorPeriod: nodeMonitorPeriod,
+		nodeBackoff:       backoff,
+		clock:             clk,
 	}
 
 	return c, nil
@@ -140,6 +174,9 @@ func (c *CloudNodeLifecycleController) MonitorNodes(ctx context.Context) {
 		}
 
 		if status == v1.ConditionTrue {
+			c.nodeBackoff.DeleteEntry(node.Name)
+			c.resetCloudNodeState(node)
+
 			// if taint exist remove taint
 			err = cloudnodeutil.RemoveTaintOffNode(c.kubeClient, node.Name, node, ShutdownTaint)
 			if err != nil {
@@ -151,12 +188,21 @@ func (c *CloudNodeLifecycleController) MonitorNodes(ctx context.Context) {
 
 		// At this point the node has NotReady status, we need to check if the node has been removed
 		// from the cloud provider. If node cannot be found in cloudprovider, then delete the node
+		if c.nodeBackoff.IsInBackOffSinceUpdate(node.Name, c.clock.Now()) {
+			klog.V(4).Infof("node %s is in backoff, skipping existence check", node.Name)
+
+			continue
+		}
+
 		exists, err := c.ensureNodeExistsByProviderID(ctx, node)
 		if err != nil {
+			c.nodeBackoff.Next(node.Name, c.clock.Now())
 			klog.Errorf("error checking if node %s exists: %v", node.Name, err)
 
 			continue
 		}
+
+		c.nodeBackoff.Reset(node.Name)
 
 		//nolint:nestif // not that complex
 		if !exists {
@@ -200,6 +246,8 @@ func (c *CloudNodeLifecycleController) MonitorNodes(ctx context.Context) {
 			}
 		}
 	}
+
+	c.nodeBackoff.GC()
 }
 
 // getProviderID returns the provider ID for the node. If Node CR has no provider ID,
@@ -237,7 +285,7 @@ func (c *CloudNodeLifecycleController) shutdownInCloudProvider(ctx context.Conte
 		return shutDown, nil
 	}
 
-	instances, ok := c.cloud.Instances()
+	cloudInstances, ok := c.cloud.Instances()
 	if !ok {
 		return false, errors.New("cloud provider does not support instances")
 	}
@@ -251,7 +299,7 @@ func (c *CloudNodeLifecycleController) shutdownInCloudProvider(ctx context.Conte
 		return false, fmt.Errorf("failed to get instance provider id: %w", err)
 	}
 
-	shutdown, err := instances.InstanceShutdownByProviderID(ctx, providerID)
+	shutdown, err := cloudInstances.InstanceShutdownByProviderID(ctx, providerID)
 	if err != nil {
 		if errors.Is(err, cloudprovider.NotImplemented) {
 			return false, nil
@@ -274,7 +322,7 @@ func (c *CloudNodeLifecycleController) ensureNodeExistsByProviderID(ctx context.
 		return exists, nil
 	}
 
-	instances, ok := c.cloud.Instances()
+	cloudInstances, ok := c.cloud.Instances()
 	if !ok {
 		return false, errors.New("instances interface not supported in the cloud provider")
 	}
@@ -288,10 +336,32 @@ func (c *CloudNodeLifecycleController) ensureNodeExistsByProviderID(ctx context.
 		return false, fmt.Errorf("failed to get instance provider id: %w", err)
 	}
 
-	exists, err := instances.InstanceExistsByProviderID(ctx, providerID)
+	exists, err := cloudInstances.InstanceExistsByProviderID(ctx, providerID)
 	if err != nil {
 		return exists, fmt.Errorf("failed to get instance existence by provider ID: %w", err)
 	}
 
 	return exists, nil
+}
+
+type nodeStateResetter interface {
+	ResetNodeState(providerID string)
+}
+
+func (c *CloudNodeLifecycleController) resetCloudNodeState(node *v1.Node) {
+	if node.Spec.ProviderID == "" {
+		return
+	}
+	if instancesV2, ok := c.cloud.InstancesV2(); ok {
+		if resetter, ok := instancesV2.(nodeStateResetter); ok {
+			resetter.ResetNodeState(node.Spec.ProviderID)
+
+			return
+		}
+	}
+	if cloudInstances, ok := c.cloud.Instances(); ok {
+		if resetter, ok := cloudInstances.(nodeStateResetter); ok {
+			resetter.ResetNodeState(node.Spec.ProviderID)
+		}
+	}
 }

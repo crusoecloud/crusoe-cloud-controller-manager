@@ -28,9 +28,10 @@ var (
 )
 
 type Instances struct {
-	nodeFirstSeen sync.Map
-	nodeShutdown  sync.Map
-	apiClient     client.APIClient
+	nodeNotFoundSince sync.Map
+	nodeShutdown      sync.Map
+	apiClient         client.APIClient
+	now               func() time.Time
 }
 
 func (i *Instances) NodeAddresses(ctx context.Context, name types.NodeName) ([]v1.NodeAddress, error) {
@@ -44,7 +45,7 @@ func (i *Instances) NodeAddresses(ctx context.Context, name types.NodeName) ([]v
 
 func (i *Instances) NodeAddressesByProviderID(ctx context.Context, providerID string) ([]v1.NodeAddress, error) {
 	currInstance, responseBody, err := i.apiClient.GetInstanceByID(ctx, getInstanceIDFromProviderID(providerID))
-	if responseBody != nil {
+	if responseBody != nil && responseBody.Body != nil {
 		defer responseBody.Body.Close()
 	}
 	if err != nil {
@@ -80,7 +81,7 @@ func (i *Instances) InstanceType(ctx context.Context, name types.NodeName) (stri
 
 func (i *Instances) InstanceTypeByProviderID(ctx context.Context, providerID string) (string, error) {
 	currInstance, responseBody, err := i.apiClient.GetInstanceByID(ctx, getInstanceIDFromProviderID(providerID))
-	if responseBody != nil {
+	if responseBody != nil && responseBody.Body != nil {
 		defer responseBody.Body.Close()
 	}
 	if err != nil {
@@ -101,7 +102,7 @@ func (i *Instances) CurrentNodeName(_ context.Context, hostname string) (types.N
 
 func (i *Instances) InstanceShutdownByProviderID(ctx context.Context, providerID string) (bool, error) {
 	currInstance, responseBody, err := i.apiClient.GetInstanceByID(ctx, getInstanceIDFromProviderID(providerID))
-	if responseBody != nil {
+	if responseBody != nil && responseBody.Body != nil {
 		defer responseBody.Body.Close()
 	}
 	if err != nil {
@@ -111,7 +112,11 @@ func (i *Instances) InstanceShutdownByProviderID(ctx context.Context, providerID
 
 		return false, fmt.Errorf("failed to get instance by provider ID %s: %w", providerID, err)
 	}
-	if currInstance == nil || currInstance.State == "STATE_SHUTOFF" || currInstance.State == "STATE_SHUTDOWN" {
+	if currInstance == nil {
+		return false, ErrNoInstance
+	}
+	i.nodeShutdown.Delete(providerID)
+	if currInstance.State == "STATE_SHUTOFF" || currInstance.State == "STATE_SHUTDOWN" {
 		klog.Infof("Instance (%v) is Shutdown", providerID)
 
 		return true, nil
@@ -129,43 +134,46 @@ func (i *Instances) InstanceShutdown(ctx context.Context, node *v1.Node) (bool, 
 	return i.InstanceShutdownByProviderID(ctx, providerID)
 }
 
-//nolint:cyclop // must perform all checks before returning instance does not exist
+func (i *Instances) handleInstanceNotFound(providerID string) bool {
+	currTime := i.currentTime()
+	firstNotFound, _ := i.nodeNotFoundSince.LoadOrStore(providerID, currTime)
+	firstNotFoundTime, ok := firstNotFound.(time.Time)
+	if !ok {
+		i.nodeNotFoundSince.Store(providerID, currTime)
+		firstNotFoundTime = currTime
+	}
+	elapsed := currTime.Sub(firstNotFoundTime)
+	if elapsed < InstanceNotFoundInterval {
+		klog.Infof("Node %v not found for %v (less than %v grace period)", providerID, elapsed, InstanceNotFoundInterval)
+
+		return true
+	}
+	i.nodeNotFoundSince.Delete(providerID)
+	i.nodeShutdown.Delete(providerID)
+	klog.Infof("Node %v not found for %v (exceeded %v grace period)", providerID, elapsed, InstanceNotFoundInterval)
+
+	return false
+}
+
 func (i *Instances) InstanceExistsByProviderID(ctx context.Context, providerID string) (bool, error) {
 	inst, responseBody, err := i.apiClient.GetInstanceByID(ctx, getInstanceIDFromProviderID(providerID))
-	if responseBody != nil {
+	if responseBody != nil && responseBody.Body != nil {
 		defer responseBody.Body.Close()
 	}
-	if err != nil && responseBody != nil && responseBody.StatusCode != 404 {
-		klog.Errorf("Error getting instance by ID: %v", err)
+	if err != nil {
+		if !errors.Is(err, client.ErrInstanceNotFound) {
+			klog.Errorf("Error getting instance by ID: %v", err)
 
-		return false, fmt.Errorf("failed to get instance by ID %s: %w", providerID, err)
-	}
-	klog.Infof("InstanceExistsAPI Response(%v)", responseBody)
-	currTime := time.Now()
-	firstSeen, ok := i.nodeFirstSeen.Load(providerID)
-	if !ok {
-		i.nodeFirstSeen.Store(providerID, currTime)
-		firstSeen = currTime
-	}
-	firstSeenTime, ok := firstSeen.(time.Time)
-	if !ok {
-		// update the in-memory state to current time so that we can process it in next iteration
-		i.nodeFirstSeen.Store(providerID, currTime)
-		firstSeenTime = currTime
-	}
-	timeDiff := currTime.Sub(firstSeenTime)
-	if inst == nil || (responseBody != nil && responseBody.StatusCode == 404) {
-		if timeDiff < InstanceNotFoundInterval {
-			klog.Infof("Node %v last seen: %v", providerID, timeDiff)
-			klog.Infof("Node %v not seen for less than 2 minutes", providerID)
-
-			return true, nil
+			return false, fmt.Errorf("failed to get instance by ID %s: %w", providerID, err)
 		}
-		klog.Infof("Node %v not seen for more than 2 minutes", providerID)
 
-		return false, nil
+		return i.handleInstanceNotFound(providerID), nil
 	}
-	i.nodeFirstSeen.Store(providerID, currTime)
+	if inst == nil {
+		return false, ErrNoInstance
+	}
+	i.nodeNotFoundSince.Delete(providerID)
+	i.nodeShutdown.Delete(providerID)
 
 	return true, nil
 }
@@ -189,7 +197,7 @@ func (i *Instances) InstanceMetadata(ctx context.Context, node *v1.Node) (*cloud
 	}
 	providerID := getInstanceIDFromProviderID(prefixedProviderID)
 	currInstance, responseBody, err := i.apiClient.GetInstanceByID(ctx, providerID)
-	if responseBody != nil {
+	if responseBody != nil && responseBody.Body != nil {
 		defer responseBody.Body.Close()
 	}
 	if err != nil {
@@ -233,9 +241,36 @@ func (i *Instances) InstanceMetadata(ctx context.Context, node *v1.Node) (*cloud
 }
 
 func NewCrusoeInstances(c client.APIClient) *Instances {
+	return NewCrusoeInstancesWithClock(c, time.Now)
+}
+
+func NewCrusoeInstancesWithClock(c client.APIClient, now func() time.Time) *Instances {
+	if now == nil {
+		now = time.Now
+	}
+
 	return &Instances{
 		apiClient: c,
+		now:       now,
 	}
+}
+
+func (i *Instances) currentTime() time.Time {
+	if i.now != nil {
+		return i.now()
+	}
+
+	return time.Now()
+}
+
+// ResetNodeState clears cached not-found and shutdown tracking for a node
+// (for example, when the node transitions back to Ready).
+func (i *Instances) ResetNodeState(providerID string) {
+	if providerID == "" {
+		return
+	}
+	i.nodeNotFoundSince.Delete(providerID)
+	i.nodeShutdown.Delete(providerID)
 }
 
 func getProviderID(ctx context.Context, node *v1.Node, i *Instances) (string, error) {

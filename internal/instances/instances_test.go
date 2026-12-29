@@ -2,9 +2,12 @@ package instances_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"testing"
+	"time"
 
 	v1alpha5 "github.com/crusoecloud/client-go/swagger/v1alpha5"
 	"github.com/crusoecloud/crusoe-cloud-controller-manager/internal/client"
@@ -21,6 +24,7 @@ const (
 	TestPrivateIPv4       = "10.0.0.1"
 	TestPublicIPv4        = "192.168.0.1"
 	TestStateShutoff      = "STATE_SHUTOFF"
+	TestStateRunning      = "STATE_RUNNING"
 	TestUnitLabelKey      = "crusoe.ai/unit.id"
 	TestWaypoint1LabelKey = "crusoe.ai/waypoint.1.id"
 	TestWaypoint2LabelKey = "crusoe.ai/waypoint.2.id"
@@ -226,6 +230,324 @@ func TestInstanceShutdownByProviderIDInstanceMissingFromCloudProvider(t *testing
 	shutdown, err = instanceService.InstanceShutdownByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
 	require.NoError(t, err)
 	require.True(t, shutdown)
+}
+
+func TestInstanceShutdownByProviderID_RecoveryResetsCounter(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockClient := mock_client.NewMockApiClient(ctrl)
+	instanceService := instances.NewCrusoeInstances(mockClient)
+
+	// Attempt 1: not found
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+		nil, nil, client.ErrInstanceNotFound)
+	shutdown, err := instanceService.InstanceShutdownByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.ErrorIs(t, err, client.ErrInstanceNotFound)
+	require.False(t, shutdown)
+
+	// Attempt 2: not found
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+		nil, nil, client.ErrInstanceNotFound)
+	shutdown, err = instanceService.InstanceShutdownByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.ErrorIs(t, err, client.ErrInstanceNotFound)
+	require.False(t, shutdown)
+
+	// Instance recovered: found by API (running)
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(&v1alpha5.InstanceV1Alpha5{
+		Id:    TESTInstanceID,
+		State: TestStateRunning,
+	}, nil, nil)
+	shutdown, err = instanceService.InstanceShutdownByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.False(t, shutdown)
+
+	// Now misses again: counter must have been reset, so 3 consecutive misses all return false/ErrInstanceNotFound
+	// before the 4th miss returns true. Without the reset, the 2nd miss here would already return true.
+	for range 3 {
+		mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+			nil, nil, client.ErrInstanceNotFound)
+		shutdown, err = instanceService.InstanceShutdownByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+		require.ErrorIs(t, err, client.ErrInstanceNotFound)
+		require.False(t, shutdown)
+	}
+
+	// 4th consecutive miss after recovery returns true
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+		nil, nil, client.ErrInstanceNotFound)
+	shutdown, err = instanceService.InstanceShutdownByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, shutdown)
+}
+
+func TestInstanceShutdownByProviderID_TransientError(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockClient := mock_client.NewMockApiClient(ctrl)
+	instanceService := instances.NewCrusoeInstances(mockClient)
+
+	transportErr := errors.New("timeout")
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(nil, nil, transportErr)
+	shutdown, err := instanceService.InstanceShutdownByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.Error(t, err)
+	require.ErrorIs(t, err, transportErr)
+	require.False(t, shutdown)
+}
+
+func TestInstanceExistsByProviderID_TransportError(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	now := time.Now()
+	clockTime := now
+	mockClient := mock_client.NewMockApiClient(ctrl)
+	instanceService := instances.NewCrusoeInstancesWithClock(mockClient, func() time.Time {
+		return clockTime
+	})
+
+	transportErr := errors.New("dial tcp: i/o timeout")
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(nil, nil, transportErr).Times(3)
+
+	// Call at T=0
+	exists, err := instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.Error(t, err)
+	require.ErrorIs(t, err, transportErr)
+	require.False(t, exists)
+
+	// Advance clock past 2 minutes grace period
+	clockTime = now.Add(5 * time.Minute)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.Error(t, err)
+	require.ErrorIs(t, err, transportErr)
+	require.False(t, exists)
+
+	// Advance clock further
+	clockTime = now.Add(1 * time.Hour)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.Error(t, err)
+	require.ErrorIs(t, err, transportErr)
+	require.False(t, exists)
+}
+
+func TestInstanceExistsByProviderID_HTTPStatusErrors(t *testing.T) {
+	t.Parallel()
+
+	statusCodes := []int{
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout,
+		http.StatusTooManyRequests,
+		http.StatusUnauthorized,
+		http.StatusForbidden,
+		http.StatusNotFound,
+	}
+
+	for _, code := range statusCodes {
+		t.Run(http.StatusText(code), func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			mockClient := mock_client.NewMockApiClient(ctrl)
+			instanceService := instances.NewCrusoeInstances(mockClient)
+
+			apiErr := fmt.Errorf("crusoe API error: %d", code)
+			resp := &http.Response{StatusCode: code, Body: http.NoBody}
+			mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(nil, resp, apiErr)
+
+			exists, err := instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+			require.Error(t, err)
+			require.ErrorIs(t, err, apiErr)
+			require.False(t, exists)
+		})
+	}
+}
+
+func TestInstanceExistsByProviderID_ProjectIDNotSet(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockClient := mock_client.NewMockApiClient(ctrl)
+	instanceService := instances.NewCrusoeInstances(mockClient)
+
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(nil, nil, client.ErrProjectIDNotSet)
+
+	exists, err := instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.Error(t, err)
+	require.ErrorIs(t, err, client.ErrProjectIDNotSet)
+	require.False(t, exists)
+}
+
+func TestInstanceExistsByProviderID_DefensiveNilInstance(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockClient := mock_client.NewMockApiClient(ctrl)
+	instanceService := instances.NewCrusoeInstances(mockClient)
+
+	// API returned nil instance and nil error (defensive case)
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(nil, nil, nil)
+
+	exists, err := instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.ErrorIs(t, err, instances.ErrNoInstance)
+	require.False(t, exists)
+}
+
+func TestInstanceExistsByProviderID_ConfirmedNotFoundGracePeriod(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	now := time.Now()
+	clockTime := now
+	mockClient := mock_client.NewMockApiClient(ctrl)
+	instanceService := instances.NewCrusoeInstancesWithClock(mockClient, func() time.Time {
+		return clockTime
+	})
+
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+		nil, nil, client.ErrInstanceNotFound).AnyTimes()
+
+	// At T=0: instance reported not found, but within grace period -> returns true, nil
+	exists, err := instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists)
+
+	// At T=1m59s: still within grace period -> returns true, nil
+	clockTime = now.Add(instances.InstanceNotFoundInterval - time.Second)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists)
+
+	// At T=2m: grace period elapsed -> returns false, nil
+	clockTime = now.Add(instances.InstanceNotFoundInterval)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.False(t, exists)
+}
+
+func TestInstanceExistsByProviderID_StaleTimestampRegression(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	startTime := time.Now()
+	clockTime := startTime
+	mockClient := mock_client.NewMockApiClient(ctrl)
+	instanceService := instances.NewCrusoeInstancesWithClock(mockClient, func() time.Time {
+		return clockTime
+	})
+
+	// T=0: Node exists and is healthy
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(&v1alpha5.InstanceV1Alpha5{
+		Id: TESTInstanceID,
+	}, nil, nil)
+	exists, err := instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists)
+
+	// Advance clock by 1 hour. Node now disappears.
+	clockTime = startTime.Add(1 * time.Hour)
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+		nil, nil, client.ErrInstanceNotFound).AnyTimes()
+
+	// At T=1h: must NOT immediately delete, must receive full 2-minute grace period!
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists)
+
+	// At T=1h + 1m: still within grace period
+	clockTime = clockTime.Add(1 * time.Minute)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists)
+
+	// At T=1h + 2m: grace period elapsed -> false, nil
+	clockTime = clockTime.Add(1 * time.Minute)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.False(t, exists)
+}
+
+func TestInstanceExistsByProviderID_RecoveryResetsGracePeriod(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	startTime := time.Now()
+	clockTime := startTime
+	mockClient := mock_client.NewMockApiClient(ctrl)
+	instanceService := instances.NewCrusoeInstancesWithClock(mockClient, func() time.Time {
+		return clockTime
+	})
+
+	// T=0: ErrInstanceNotFound (grace period starts)
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+		nil, nil, client.ErrInstanceNotFound)
+	exists, err := instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists)
+
+	// T=1m: Node recovers and is returned by API
+	clockTime = startTime.Add(1 * time.Minute)
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(&v1alpha5.InstanceV1Alpha5{
+		Id: TESTInstanceID,
+	}, nil, nil)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists)
+
+	// T=2m: Node disappears again. Timer should be reset!
+	clockTime = startTime.Add(2 * time.Minute)
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+		nil, nil, client.ErrInstanceNotFound)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists, "should get full new grace period after recovery")
+
+	// T=2m + 1m50s: still in new grace period
+	clockTime = clockTime.Add(110 * time.Second)
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+		nil, nil, client.ErrInstanceNotFound)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists)
+}
+
+func TestInstanceExistsByProviderID_TransientErrorDuringGracePeriod(t *testing.T) {
+	t.Parallel()
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	startTime := time.Now()
+	clockTime := startTime
+	mockClient := mock_client.NewMockApiClient(ctrl)
+	instanceService := instances.NewCrusoeInstancesWithClock(mockClient, func() time.Time {
+		return clockTime
+	})
+
+	// T=0: ErrInstanceNotFound
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(
+		nil, nil, client.ErrInstanceNotFound)
+	exists, err := instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.NoError(t, err)
+	require.True(t, exists)
+
+	// T=3m: During API outage (transport error), return error, do NOT delete!
+	clockTime = startTime.Add(3 * time.Minute)
+	transportErr := errors.New("connection reset by peer")
+	mockClient.EXPECT().GetInstanceByID(gomock.Any(), TESTInstanceID).Return(nil, nil, transportErr)
+	exists, err = instanceService.InstanceExistsByProviderID(context.Background(), ProviderIDPrefix+TESTInstanceID)
+	require.Error(t, err)
+	require.ErrorIs(t, err, transportErr)
+	require.False(t, exists)
 }
 
 func TestInstanceMetadata(t *testing.T) {

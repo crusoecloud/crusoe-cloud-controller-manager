@@ -193,8 +193,12 @@ func NewCrusoeClient(host, key, secret, userAgent string) *crusoeapi.APIClient {
 	// A client of its own: signing through http.DefaultClient would sign every
 	// request made through it, whatever the host.
 	cfg.HTTPClient = &http.Client{
-		Transport: metrics.NewTransport(
-			NewAuthenticatingTransport(http.DefaultTransport, key, secret)),
+		Transport: NewRetryTransport(
+			metrics.NewTransport(
+				NewAuthenticatingTransport(http.DefaultTransport, key, secret),
+			),
+			DefaultRetryConfig(),
+		),
 	}
 
 	return crusoeapi.NewAPIClient(cfg)
