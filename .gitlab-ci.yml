@@ -10,3 +10,11 @@ variables:
   CGO_ENABLED: "0"
   PLATFORMS: "linux/amd64"
   CRUSOE_CLOUD_CONTROLLER_MANAGER_VERSION: "$CI_COMMIT_REF_NAME"
+
+# Name images after the git ref, so tag cmkv2-0.0.8 publishes image cmkv2-0.0.8.
+# The shared default is the ref slug, which turns the dots into dashes. A ref with
+# a slash keeps only its last segment. The trigger job passes this to the child
+# pipeline, where it overrides the generated publish_images job's own value.
+publish_artifacts:
+  variables:
+    USE_REF_NAME: "true"
