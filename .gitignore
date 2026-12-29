@@ -20,3 +20,8 @@ gl-code-quality-report.json
 publish_artifacts.yml
 shas.txt
 variables.env
+*.agents
+*.recall
+graphify-out
+opencode.json
+skills-lock.json

@@ -18,10 +18,12 @@ const (
 )
 
 var (
-	ErrInstanceNotFound = errors.New("instance not found")
-	ErrProjectIDNotSet  = errors.New("CRUSOE_PROJECT_ID environment variable is not set")
-	ErrClusterNotFound  = errors.New("kubernetes cluster not found")
-	ErrVPCNotFound      = errors.New("vpc network not found")
+	ErrInstanceNotFound     = errors.New("instance not found")
+	ErrProjectIDNotSet      = errors.New("CRUSOE_PROJECT_ID environment variable is not set")
+	ErrClusterNotFound      = errors.New("kubernetes cluster not found")
+	ErrVPCNotFound          = errors.New("vpc network not found")
+	ErrEmptyInstanceID      = errors.New("instance ID is empty")
+	ErrUnexpectedStatusCode = errors.New("unexpected status code")
 )
 
 type APIClientImpl struct {
@@ -81,6 +83,10 @@ func (a *APIClientImpl) GetIBNetwork(ctx context.Context,
 func (a *APIClientImpl) GetInstanceByID(ctx context.Context,
 	instanceID string,
 ) (*crusoeapi.InstanceV1Alpha5, *http.Response, error) {
+	if instanceID == "" {
+		return nil, nil, ErrEmptyInstanceID
+	}
+
 	projectID := os.Getenv(CrusoeProjectID)
 	if projectID == "" {
 		return nil, nil, ErrProjectIDNotSet
@@ -91,15 +97,22 @@ func (a *APIClientImpl) GetInstanceByID(ctx context.Context,
 		Ids: optional.NewString(instanceID),
 	}
 	instances, response, err := a.CrusoeAPIClient.VMsApi.ListInstances(ctx, projectID, listVMOpts)
-	if err != nil {
-		return nil, response, fmt.Errorf("failed to list instances: %w", err)
-	}
 	if response != nil {
 		defer response.Body.Close()
 	}
+	if err != nil {
+		return nil, response, fmt.Errorf("failed to list instances: %w", err)
+	}
+	if response == nil || response.StatusCode != http.StatusOK {
+		if response != nil {
+			return nil, response, fmt.Errorf("%w: %d", ErrUnexpectedStatusCode, response.StatusCode)
+		}
+
+		return nil, nil, ErrUnexpectedStatusCode
+	}
 	klog.Infof("getInstanceByID: %v", instances)
 	if len(instances.Items) == 0 {
-		return nil, nil, ErrInstanceNotFound
+		return nil, response, ErrInstanceNotFound
 	}
 
 	return &instances.Items[0], response, nil
