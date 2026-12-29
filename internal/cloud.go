@@ -2,6 +2,7 @@ package crusoe
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"time"
@@ -18,8 +19,18 @@ import (
 const (
 	ProviderName = "crusoe"
 	APIEndpoint  = "CRUSOE_API_ENDPOINT"
-	AccessKey    = "CRUSOE_ACCESS_KEY"
-	SecretKey    = "CRUSOE_SECRET_KEY"
+	// AccessKey and SecretKey are the cluster creator's user API keys.
+	AccessKey = "CRUSOE_ACCESS_KEY"
+	SecretKey = "CRUSOE_SECRET_KEY"
+	// ClientID and ClientSecret are the cluster's IAM service account.
+	// TokenURL and Audience say where and for which audience its tokens are
+	// requested; they are required with a service account and ignored without.
+	ClientID     = "CRUSOE_CLIENT_ID"
+	ClientSecret = "CRUSOE_CLIENT_SECRET" //nolint:gosec // an environment variable name, not a secret
+	TokenURL     = "CRUSOE_TOKEN_URL"     //nolint:gosec // an environment variable name, not a secret
+	Audience     = "CRUSOE_AUDIENCE"
+
+	userAgent = "crusoe-cloud-controller-manager/0.0.1"
 
 	// startupLookupTimeout bounds the Crusoe API lookups done at startup (VPC
 	// cidr, cluster location). Exceeding it is fatal like any other lookup
@@ -162,12 +173,21 @@ func RegisterCloudProvider() {
 	})
 }
 
+// newCloud builds the provider from the environment. An error is fatal:
+// doInitializer exits, and the Deployment's crash-loop backoff is the retry.
 func newCloud() (cloudprovider.Interface, error) {
-	apiEndPoint := os.Getenv(APIEndpoint)
-	apiAccessKey := os.Getenv(AccessKey)
-	apiSecretKey := os.Getenv(SecretKey)
-	cc := auth.NewCrusoeClient(apiEndPoint, apiAccessKey, apiSecretKey,
-		"crusoe-cloud-controller-manager/0.0.1")
+	creds := credentialsFromEnv()
+	// The token source keeps this context for every token refresh, so it must
+	// live as long as the process.
+	cc, err := auth.NewCrusoeClient(context.Background(), os.Getenv(APIEndpoint), &creds, userAgent)
+	if err != nil {
+		return nil, fmt.Errorf("crusoe api credentials: %w", err)
+	}
+	// Never log the secrets themselves.
+	klog.InfoS("Crusoe API authentication", "mode", creds.Mode(),
+		"serviceAccount", creds.HasServiceAccount(), "userKeys", creds.HasUserKeys(),
+		"clientID", creds.ClientID, "tokenURL", creds.TokenURL, "audience", creds.Audience)
+
 	apiClient := &client.APIClientImpl{
 		CrusoeAPIClient: cc,
 	}
@@ -176,4 +196,18 @@ func newCloud() (cloudprovider.Interface, error) {
 		crusoeInstances: instances.NewCrusoeInstances(apiClient),
 		apiClient:       apiClient,
 	}, nil
+}
+
+// credentialsFromEnv reads every credential variable. The Deployment reads
+// the service account from optional Secret references, so a cluster without
+// one sees empty strings, which count as unset.
+func credentialsFromEnv() auth.Credentials {
+	return auth.Credentials{
+		AccessKey:    os.Getenv(AccessKey),
+		SecretKey:    os.Getenv(SecretKey),
+		ClientID:     os.Getenv(ClientID),
+		ClientSecret: os.Getenv(ClientSecret),
+		TokenURL:     os.Getenv(TokenURL),
+		Audience:     os.Getenv(Audience),
+	}
 }

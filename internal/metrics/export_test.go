@@ -11,3 +11,18 @@ func RequestsTotalForTest(method, operation, code string) metrics.CounterMetric 
 func RequestDurationForTest(method, operation string) metrics.ObserverMetric {
 	return requestDuration.WithLabelValues(method, operation)
 }
+
+// ServiceAccountAuthSuccessForTest exposes the service account success counter.
+func ServiceAccountAuthSuccessForTest() metrics.CounterMetric {
+	return serviceAccountAuthSuccessTotal
+}
+
+// ServiceAccountAuthFallbackForTest exposes one fallback counter child.
+func ServiceAccountAuthFallbackForTest(reason string) metrics.CounterMetric {
+	return serviceAccountAuthFallbackTotal.WithLabelValues(reason)
+}
+
+// ServiceAccountBreakerOpenForTest exposes the breaker gauge.
+func ServiceAccountBreakerOpenForTest() metrics.GaugeMetric {
+	return serviceAccountBreakerOpen
+}

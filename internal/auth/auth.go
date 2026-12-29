@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -12,8 +13,10 @@ import (
 	"strings"
 	"time"
 
+	clientauth "github.com/crusoecloud/client-go/auth"
 	crusoeapi "github.com/crusoecloud/client-go/swagger/v1alpha5"
 	"github.com/crusoecloud/crusoe-cloud-controller-manager/internal/metrics"
+	"golang.org/x/oauth2"
 )
 
 const (
@@ -183,23 +186,110 @@ func encodeQuery(values map[string][]string) string {
 	return buf.String()
 }
 
-// NewCrusoeClient initializes a new Crusoe API client with the given configuration.
-// Every request is signed by AuthenticatingTransport and recorded by the metrics
-// transport, so signing failures are counted too (as code "<error>").
-func NewCrusoeClient(host, key, secret, userAgent string) *crusoeapi.APIClient {
+// NewCrusoeClient builds the Crusoe API client for creds, after checking them
+// with Validate:
+//
+//   - user API keys only: every request is signed by AuthenticatingTransport,
+//     as before service accounts existed;
+//   - service account only: every request carries the service account's
+//     bearer token;
+//   - both: the token first, and the signature when the service account is
+//     rejected (see serviceAccountTransport).
+//
+// The retry transport is outermost, so each attempt chooses its credential and
+// signs afresh. The metrics transport records every attempt once, however it
+// was authenticated, so signing and token failures are counted too (as code
+// "<error>").
+//
+// The token source keeps ctx for every token refresh, so pass a context that
+// lives as long as the process. Tokens are fetched on the first request, not
+// here, so a rejected service account does not fail startup.
+func NewCrusoeClient(
+	ctx context.Context, host string, creds *Credentials, userAgent string,
+) (*crusoeapi.APIClient, error) {
+	transport, err := newTransport(
+		withTokenHTTPClient(ctx, http.DefaultTransport, userAgent), creds, time.Now, metricsRecorder{})
+	if err != nil {
+		return nil, err
+	}
+
 	cfg := crusoeapi.NewConfiguration()
 	cfg.UserAgent = userAgent
 	cfg.BasePath = host
 	// A client of its own: signing through http.DefaultClient would sign every
 	// request made through it, whatever the host.
 	cfg.HTTPClient = &http.Client{
-		Transport: NewRetryTransport(
-			metrics.NewTransport(
-				NewAuthenticatingTransport(http.DefaultTransport, key, secret),
-			),
-			DefaultRetryConfig(),
-		),
+		Transport: NewRetryTransport(metrics.NewTransport(transport), DefaultRetryConfig()),
 	}
 
-	return crusoeapi.NewAPIClient(cfg)
+	return crusoeapi.NewAPIClient(cfg), nil
+}
+
+// tokenFetchTimeout bounds one token request: the bound client-go applies when
+// the context carries no HTTP client of its own.
+const tokenFetchTimeout = 30 * time.Second
+
+// withTokenHTTPClient gives the token source an HTTP client that sends
+// userAgent. Without it, token requests carry Go's default user agent, and the
+// token endpoint's logs cannot tell the CCM's requests from those of the other
+// add-ons that use the same service account. A client already in ctx is kept.
+//
+// oauth2 also uses this client's transport as the base for the API requests it
+// authenticates. Those already carry the CCM's user agent, so the transport
+// only fills the header in when it is missing.
+func withTokenHTTPClient(ctx context.Context, base http.RoundTripper, userAgent string) context.Context {
+	if userAgent == "" || ctx.Value(oauth2.HTTPClient) != nil {
+		return ctx
+	}
+
+	return context.WithValue(ctx, oauth2.HTTPClient, &http.Client{
+		Timeout:   tokenFetchTimeout,
+		Transport: userAgentTransport{next: base, userAgent: userAgent},
+	})
+}
+
+// userAgentTransport sets the User-Agent header on requests that have none.
+type userAgentTransport struct {
+	next      http.RoundTripper
+	userAgent string
+}
+
+// RoundTrip implements http.RoundTripper.
+func (t userAgentTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Header.Get("User-Agent") == "" {
+		// A RoundTripper must not modify the caller's request.
+		req = req.Clone(req.Context())
+		req.Header.Set("User-Agent", t.userAgent)
+	}
+
+	//nolint:wrapcheck // transport errors are forwarded unchanged, like every RoundTripper
+	return t.next.RoundTrip(req)
+}
+
+// newTransport returns the authenticating transport for creds, without the
+// metrics layer.
+func newTransport(
+	ctx context.Context, creds *Credentials, now func() time.Time, rec recorder,
+) (http.RoundTripper, error) {
+	if err := creds.Validate(); err != nil {
+		return nil, err
+	}
+
+	var userKeys http.RoundTripper
+	if creds.HasUserKeys() {
+		userKeys = NewAuthenticatingTransport(http.DefaultTransport, creds.AccessKey, creds.SecretKey)
+	}
+	if !creds.HasServiceAccount() {
+		return userKeys, nil
+	}
+
+	// client-go rejects a token URL that is not https, and bounds each token
+	// fetch at 30 seconds unless ctx carries its own oauth2.HTTPClient.
+	saCfg, err := clientauth.NewClientSecretConfig(
+		ctx, creds.ClientID, creds.ClientSecret, creds.TokenURL, creds.Audience)
+	if err != nil {
+		return nil, fmt.Errorf("building the service account token source: %w", err)
+	}
+
+	return newServiceAccountTransport(saCfg.HTTPClient.Transport, userKeys, now, rec), nil
 }

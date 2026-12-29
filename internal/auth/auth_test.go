@@ -42,7 +42,9 @@ func TestNewCrusoeClientLeavesDefaultClientUnsigned(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	secret := base64.RawURLEncoding.EncodeToString([]byte("test-secret"))
-	client := auth.NewCrusoeClient(srv.URL, "test-key", secret, "test-agent")
+	client, err := auth.NewCrusoeClient(context.Background(), srv.URL,
+		&auth.Credentials{AccessKey: "test-key", SecretKey: secret}, "test-agent")
+	require.NoError(t, err)
 
 	assert.Equal(t, original, http.DefaultClient.Transport, "http.DefaultClient.Transport was replaced")
 
@@ -379,7 +381,9 @@ func TestRetryTransport_ReSignsPerAttempt(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	secret := base64.RawURLEncoding.EncodeToString([]byte("test-secret"))
-	client := auth.NewCrusoeClient(srv.URL, "test-key", secret, "test-agent")
+	client, err := auth.NewCrusoeClient(context.Background(), srv.URL,
+		&auth.Credentials{AccessKey: "test-key", SecretKey: secret}, "test-agent")
+	require.NoError(t, err)
 
 	_, resp, err := client.ProjectsApi.GetProject(context.Background(), "p")
 	require.NoError(t, err)

@@ -215,6 +215,7 @@ func (i *Instances) InstanceMetadata(ctx context.Context, node *v1.Node) (*cloud
 	additionalLabels := make(map[string]string)
 	if len(currInstance.HostChannelAdapters) > 0 {
 		ibPartition, err := i.apiClient.GetIBNetwork(ctx, currInstance.ProjectId,
+			//nolint:staticcheck // deprecated in client-go v1.0.29; moving to TransportPartitionId is a separate change
 			currInstance.HostChannelAdapters[0].IbPartitionId)
 		klog.Infof("ibPartition: %v", ibPartition)
 		if err != nil {

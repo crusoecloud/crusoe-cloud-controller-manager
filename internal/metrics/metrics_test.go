@@ -11,6 +11,7 @@ import (
 
 	"github.com/crusoecloud/crusoe-cloud-controller-manager/internal/metrics"
 	"github.com/stretchr/testify/require"
+	"k8s.io/component-base/metrics/legacyregistry"
 	"k8s.io/component-base/metrics/testutil"
 )
 
@@ -130,4 +131,53 @@ func TestTransportRecordsTransportError(t *testing.T) {
 		metrics.RequestsTotalForTest("DELETE", opGetIBPartition, "<error>"))
 	require.NoError(t, err)
 	require.InDelta(t, 1, v, 0)
+}
+
+func TestServiceAccountMetrics(t *testing.T) {
+	t.Parallel()
+
+	metrics.Register()
+
+	// Every fallback reason is exported at zero from registration on, so "no
+	// fallbacks" can be told apart from a missing scrape.
+	families, err := legacyregistry.DefaultGatherer.Gather()
+	require.NoError(t, err)
+	reasons := map[string]bool{}
+	for _, family := range families {
+		if family.GetName() != "crusoe_ccm_cloud_api_service_account_auth_fallback_total" {
+			continue
+		}
+		for _, m := range family.GetMetric() {
+			for _, label := range m.GetLabel() {
+				reasons[label.GetValue()] = true
+			}
+		}
+	}
+	for _, reason := range []string{
+		metrics.FallbackUnauthorized, metrics.FallbackForbidden, metrics.FallbackTokenRejected,
+		metrics.FallbackTokenRateLimited, metrics.FallbackBreakerOpen,
+	} {
+		require.True(t, reasons[reason], "fallback reason %q not exported", reason)
+	}
+
+	metrics.ServiceAccountAuthSuccess()
+	metrics.ServiceAccountAuthFallback(metrics.FallbackTokenRejected)
+	metrics.ServiceAccountAuthFallback(metrics.FallbackTokenRejected)
+
+	successes, err := testutil.GetCounterMetricValue(metrics.ServiceAccountAuthSuccessForTest())
+	require.NoError(t, err)
+	require.InDelta(t, 1, successes, 0)
+	fallbacks, err := testutil.GetCounterMetricValue(
+		metrics.ServiceAccountAuthFallbackForTest(metrics.FallbackTokenRejected))
+	require.NoError(t, err)
+	require.InDelta(t, 2, fallbacks, 0)
+
+	metrics.SetServiceAccountBreakerOpen(true)
+	open, err := testutil.GetGaugeMetricValue(metrics.ServiceAccountBreakerOpenForTest())
+	require.NoError(t, err)
+	require.InDelta(t, 1, open, 0)
+	metrics.SetServiceAccountBreakerOpen(false)
+	open, err = testutil.GetGaugeMetricValue(metrics.ServiceAccountBreakerOpenForTest())
+	require.NoError(t, err)
+	require.InDelta(t, 0, open, 0)
 }
